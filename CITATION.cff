@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the PhenoAI paper."
+title: "PhenoAI 2.0"
+repository-code: "https://github.com/ItsAkashPandey/PhenoAI-2.0"
+url: "https://itsakashpandey.github.io/PhenoAI-2.0/"
+license: MIT
+preferred-citation:
+  type: article
+  title: "PhenoAI: A deep learning Python framework to process close-range time-lapse PhenoCam data"
+  authors:
+    - family-names: Kumar
+      given-names: Akash
+    - family-names: Khare
+      given-names: Siddhartha
+    - family-names: Rossi
+      given-names: Sergio
+  journal: "Ecological Informatics"
+  volume: 88
+  start: 103134
+  year: 2025
+  doi: "10.1016/j.ecoinf.2025.103134"

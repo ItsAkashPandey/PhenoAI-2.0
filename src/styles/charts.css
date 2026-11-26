@@ -1,0 +1,31 @@
+.tc { position: relative; width: 100%; }
+.tc-svg { width: 100%; height: auto; overflow: visible; user-select: none; touch-action: pan-y; }
+.tc-grid line { stroke: var(--line); }
+.tc-axis { stroke: var(--line-2) !important; }
+.tc-tickmark { stroke: var(--line-2) !important; }
+.tc-tick { font: 11.5px/1 var(--mono); fill: var(--ink-3); font-feature-settings: 'tnum' 1; }
+.tc-label { font: 500 12px/1 var(--font); fill: var(--ink-2); }
+.tc-y2 { fill: #8a5a1c; }
+.tc-empty { font: 14px var(--font); fill: var(--ink-3); }
+.tc-span { fill: rgb(18 20 19 / 0.025); }
+.tc-span.alt { fill: rgb(18 20 19 / 0.05); }
+.tc-span.active { fill: rgb(17 107 61 / 0.07); }
+.tc-span-label { font: 500 11.5px/1 var(--mono); fill: var(--ink-3); }
+.tc-marker { font: 600 11px/1 var(--mono); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.tc-cross { stroke: var(--ink); stroke-opacity: 0.35; stroke-width: 1; pointer-events: none; }
+.tc-tip {
+  position: absolute; top: 0; left: 0; pointer-events: none; z-index: 3;
+  background: rgb(18 20 19 / 0.92); color: #f1f2ec; border-radius: 10px; padding: 8px 10px; font-size: 12.5px; line-height: 1.45;
+  display: grid; gap: 2px; min-width: 160px; box-shadow: var(--shadow-2); backdrop-filter: blur(8px);
+}
+.tc-tip b { font-weight: 600; font-size: 12px; opacity: 0.8; margin-bottom: 2px; }
+.tc-tip span { display: flex; align-items: center; gap: 7px; }
+.tc-tip i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.tc-tip em { font-style: normal; margin-left: auto; padding-left: 12px; font-family: var(--mono); font-feature-settings: 'tnum' 1; }
+
+.night .tc-grid line { stroke: rgb(255 255 255 / 0.08); }
+.night .tc-tick { fill: rgb(241 242 236 / 0.55); }
+.night .tc-label { fill: rgb(241 242 236 / 0.75); }
+.night .tc-marker { stroke: var(--night); }
+.night .tc-cross { stroke: #fff; }
+.tc-tip[hidden] { display: none; }

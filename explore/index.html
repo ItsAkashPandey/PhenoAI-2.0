@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Explore · PhenoAI 2.0</title>
+  <meta name="description" content="A map of public phenocams, eddy-covariance flux towers and tower stations. Open any record in the Studio." />
+  <meta name="theme-color" content="#f5f4ef" />
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+  <meta property="og:title" content="Explore phenocams · PhenoAI 2.0" />
+  <meta property="og:image" content="../og.jpg" />
+</head>
+<body class="app explore">
+  <main id="main" class="ex">
+    <div id="map" class="ex-map" role="region" aria-label="Map of cameras and towers"></div>
+    <aside class="ex-panel" id="panel" aria-label="Sites">
+      <div class="ex-head">
+        <h1 class="ex-title">Explore</h1>
+        <label class="ex-search"><span class="sr">Search sites</span>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m13.5 13.5 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <input id="q" type="search" placeholder="Search a site, code or species" autocomplete="off" /></label>
+        <div class="ex-layers" role="group" aria-label="Layers">
+          <button class="chip" aria-pressed="true" data-layer="stations"><span class="dot" style="color:#121413"></span>Stations <span class="mono" id="n-st"></span></button>
+          <button class="chip" aria-pressed="true" data-layer="phenocam"><span class="dot" style="color:#2f8f4e"></span>PhenoCam <span class="mono" id="n-pc"></span></button>
+          <button class="chip" aria-pressed="true" data-layer="ameriflux"><span class="dot" style="color:#c0701f"></span>Flux towers <span class="mono" id="n-af"></span></button>
+        </div>
+        <label class="field ex-veg"><span class="sr">Vegetation type</span><select class="select" id="veg"><option value="">All vegetation types</option></select></label>
+      </div>
+      <div class="ex-body" id="body"></div>
+    </aside>
+    <div class="ex-controls" role="group" aria-label="Map view">
+      <div class="seg"><button type="button" aria-pressed="true" data-base="map">Map</button><button type="button" aria-pressed="false" data-base="sat">Satellite</button></div>
+      <div class="seg"><button type="button" aria-pressed="true" data-proj="globe">Globe</button><button type="button" aria-pressed="false" data-proj="mercator">Flat</button></div>
+    </div>
+  </main>
+  <script type="module" src="../src/pages/explore.js"></script>
+</body>
+</html>

@@ -1,0 +1,117 @@
+[
+ {
+  "id": "kvk",
+  "name": "KVK Dhanauri",
+  "region": "Haridwar, Uttarakhand, India",
+  "lat": 29.9315,
+  "lon": 77.965,
+  "elev": 265,
+  "ecosystem": "Rice–wheat cropland",
+  "kind": "cropland",
+  "since": "2023-11",
+  "about": "Two tower cameras over an irrigated rice–wheat rotation, with an automatic weather station (air and soil temperature, humidity, PAR, rainfall, soil moisture).",
+  "cameras": [
+   {
+    "id": "kvk-p1",
+    "label": "Camera 1",
+    "since": "2023-11-24",
+    "types": [
+     "RGB",
+     "IR",
+     "NDVI",
+     "Color"
+    ]
+   },
+   {
+    "id": "kvk-p2",
+    "label": "Camera 2",
+    "since": "2025-05-30",
+    "types": [
+     "RGB",
+     "IR",
+     "NDVI",
+     "Color"
+    ]
+   }
+  ],
+  "image": "stations/kvk.jpg"
+ },
+ {
+  "id": "almora",
+  "name": "Sitlakhet PhenoMet tower",
+  "region": "Almora, Uttarakhand, India",
+  "lat": 29.61,
+  "lon": 79.55,
+  "elev": 1750,
+  "approx": true,
+  "ecosystem": "Pine–oak forest, central Himalaya",
+  "kind": "forest",
+  "since": "2026-02",
+  "about": "A phenology and meteorology tower above mixed chir pine and oak forest, logging air temperature, humidity, PAR, rain, wind and soil moisture at two depths every 30 minutes.",
+  "cameras": [
+   {
+    "id": "almora",
+    "label": "Tower camera",
+    "since": "2026-02-17",
+    "types": [
+     "RGB",
+     "IR",
+     "NDVI",
+     "Color"
+    ]
+   }
+  ],
+  "image": "stations/almora.jpg"
+ },
+ {
+  "id": "simoncouche",
+  "name": "Simoncouche",
+  "region": "Saguenay, Québec, Canada",
+  "lat": 48.2167,
+  "lon": -71.25,
+  "elev": 350,
+  "approx": true,
+  "ecosystem": "Boreal black spruce and birch forest",
+  "kind": "forest",
+  "since": "2016",
+  "about": "Six years of tower imagery over boreal forest, used to compare camera greenness with satellite records and field observations of bud break.",
+  "cameras": [
+   {
+    "id": "simoncouche",
+    "label": "Tower camera",
+    "since": "2016-01-01",
+    "types": [
+     "RGB"
+    ]
+   }
+  ],
+  "image": "stations/simoncouche.jpg"
+ },
+ {
+  "id": "iitr",
+  "name": "IIT Roorkee agro-station",
+  "region": "Roorkee, Uttarakhand, India",
+  "lat": 29.8625,
+  "lon": 77.9001,
+  "elev": 268,
+  "ecosystem": "Experimental wheat plots",
+  "kind": "cropland",
+  "since": "2023-11",
+  "about": "A short-mast camera over wheat plots for one rabi season, alongside handheld spectroradiometer and phone-camera surveys.",
+  "cameras": [
+   {
+    "id": "iitr",
+    "label": "Camera 1",
+    "since": "2023-11-24",
+    "types": [
+     "RGB",
+     "IR",
+     "NDVI",
+     "Color"
+    ],
+    "archiveOnly": true
+   }
+  ],
+  "image": "stations/iitr.jpg"
+ }
+]

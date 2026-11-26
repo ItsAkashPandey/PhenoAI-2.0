@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en" data-type="software">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>PhenoAI 2.0 · phenocam images to phenology, in the browser</title>
+  <meta name="description" content="An open processing chain for phenocam imagery: file names, cleaning, areas of interest, reference-panel calibration, curve fitting and phenophase dates, with satellite, weather and flux data alongside." />
+  <meta name="theme-color" content="#0a0c0b" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="PhenoAI 2.0" />
+  <meta property="og:description" content="Phenocam images in, phenology out. Runs in the browser." />
+  <meta property="og:image" content="og.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+</head>
+<body class="home">
+  <main id="main">
+    <section class="hero night" aria-labelledby="hero-title">
+      <canvas id="field" aria-hidden="true"></canvas>
+      <img class="hero-still" src="stations/kvk.jpg" alt="" hidden />
+      <div class="wrap hero-copy">
+        <p class="eyebrow" data-enter>PhenoAI 2.0 · open phenocam pipeline</p>
+        <h1 class="display" id="hero-title" data-enter>Phenocam images in, phenology&nbsp;out.</h1>
+        <p class="lead" data-enter>Load a season of tower-camera frames and get transition dates back: cleaned images, a stable area of interest, panel-calibrated greenness and fitted curves. It runs in your browser, beside satellite, weather and flux records for the same site.</p>
+        <div class="hero-actions" data-enter>
+          <a class="btn accent" href="studio/">Open the Studio</a>
+          <a class="btn ghost" href="studio/?sample=1">Try a sample season</a>
+        </div>
+        <p class="hero-fact mono" data-enter><span id="cam-count">1,095</span> public cameras on the map · 7 curve models · nothing to install</p>
+      </div>
+      <div class="hud mono" aria-hidden="true"><span class="hud-site">KVK Dhanauri · wheat</span><span id="hud-date">—</span><span>GCC <b id="hud-gcc">—</b></span><span id="hud-phase" class="hud-phase">—</span></div>
+    </section>
+
+    <section class="moment" id="year" aria-labelledby="year-title">
+      <div class="moment-pin">
+        <div class="wrap moment-grid">
+          <div class="moment-copy">
+            <h2 class="h2" id="year-title">A year over one field, frame by frame.</h2>
+            <p class="lead">174 midday frames from a tower camera above a rice–wheat rotation near Haridwar, India. Scroll to play the year. The curve is the green chromatic coordinate inside the outlined area.</p>
+            <dl class="readout mono">
+              <div><dt>Date</dt><dd id="yr-date">—</dd></div>
+              <div><dt>GCC</dt><dd id="yr-gcc">—</dd></div>
+              <div><dt>Stage</dt><dd id="yr-stage">—</dd></div>
+            </dl>
+            <label class="scrub"><span class="sr">Day of the year</span><input type="range" id="yr-range" min="0" max="1000" value="0" class="range"></label>
+          </div>
+          <div class="moment-visual">
+            <div class="frame"><img id="yr-a" alt="Tower camera view of the field" /><img id="yr-b" alt="" aria-hidden="true" /><svg id="yr-roi" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+            <div id="yr-chart" class="yr-chart"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chain" aria-labelledby="chain-title">
+      <div class="wrap">
+        <h2 class="h2" id="chain-title">Six steps from a folder to a phenology table.</h2>
+        <div class="chain-grid">
+          <ol class="chain-steps" role="tablist" aria-label="Processing steps">
+            <li><button role="tab" aria-selected="true" aria-controls="chain-view" data-step="0"><span class="n mono">01</span><span><b>Files</b><span>Camera, image type and time come from each file name. RGB, IR and NDVI frames from one capture are paired.</span></span></button></li>
+            <li><button role="tab" aria-selected="false" aria-controls="chain-view" data-step="1"><span class="n mono">02</span><span><b>Clean</b><span>Dark, overexposed, blurred, foggy and snowy frames are flagged against the camera’s own typical values.</span></span></button></li>
+            <li><button role="tab" aria-selected="false" aria-controls="chain-view" data-step="2"><span class="n mono">03</span><span><b>Area of interest</b><span>Draw it, or paint a few strokes and let a classifier keep only pixels that stay your species all season.</span></span></button></li>
+            <li><button role="tab" aria-selected="false" aria-controls="chain-view" data-step="3"><span class="n mono">04</span><span><b>Extract</b><span>Indices per frame and per day, calibrated against the white reference panel, exported to Excel.</span></span></button></li>
+            <li><button role="tab" aria-selected="false" aria-controls="chain-view" data-step="4"><span class="n mono">05</span><span><b>Fit</b><span>Seven curve models compete in each season. Move any parameter by hand and refit from there.</span></span></button></li>
+            <li><button role="tab" aria-selected="false" aria-controls="chain-view" data-step="5"><span class="n mono">06</span><span><b>Phenology</b><span>Green-up onset to dormancy, threshold dates, rates and integrated greenness, each with an uncertainty.</span></span></button></li>
+          </ol>
+          <div class="app-frame" id="chain-view" role="tabpanel" aria-live="polite">
+            <div class="app-chrome"><i></i><i></i><i></i><span class="mono">Studio · Rice–wheat field, one year</span></div>
+            <div class="app-body" id="chain-body"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="edge" aria-labelledby="edge-title">
+      <div class="wrap">
+        <h2 class="h2" id="edge-title">Built around what goes wrong on real towers.</h2>
+        <div class="edge-rows">
+          <article class="edge-row">
+            <p class="edge-stat mono">0.0062 <span>→</span> 0.0046</p>
+            <div><h3 class="h3">Light changes. The panel doesn’t.</h3><p>Each frame is divided by the white reference panel in view before indices are computed. On the sample season the median day-to-day jump in GCC fell by a quarter.</p></div>
+          </article>
+          <article class="edge-row">
+            <p class="edge-stat mono">1 shift</p>
+            <div><h3 class="h3">The area stays on the crop.</h3><p>Frames are registered against a reference, so the area follows the camera when wind or a site visit moves it. On the sample it caught the re-aim a month after installation.</p></div>
+          </article>
+          <article class="edge-row">
+            <p class="edge-stat mono">2 seasons</p>
+            <div><h3 class="h3">Seasons that ignore the calendar.</h3><p>Seasons are cut at troughs in the record. A rice crop and the wheat sown after it come out as two seasons, including the one that runs from November into April.</p></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="sources night" aria-labelledby="src-title">
+      <div class="wrap src-grid">
+        <div>
+          <h2 class="h2" id="src-title">The site’s context, one click away.</h2>
+          <ul class="src-list">
+            <li><b>PhenoCam Network</b><span id="src-pc">Every public camera on the map; 55 long records ready to fit.</span></li>
+            <li><b>AmeriFlux</b><span>860 eddy-covariance towers. Drop a BASE or FLUXNET file and GPP lines up with greenness.</span></li>
+            <li><b>MODIS, ORNL DAAC</b><span>NDVI, EVI, GPP and LAI for the pixel under the camera.</span></li>
+            <li><b>ERA5 via Open-Meteo</b><span>Daily temperature, rain, radiation, VPD and soil moisture, with degree days to each transition.</span></li>
+            <li><b>Station archive</b><span id="src-ar">Full-size frames from four tower stations, streamed from cloud storage.</span></li>
+          </ul>
+          <a class="btn" href="explore/">Explore the map</a>
+        </div>
+        <figure class="dotmap" aria-label="Map of public phenocams and tower stations"><svg id="dotmap" viewBox="0 0 720 360" role="img" aria-label="Locations of public phenocams"></svg></figure>
+      </div>
+    </section>
+
+    <section class="stations" aria-labelledby="st-title">
+      <div class="wrap">
+        <h2 class="h2" id="st-title">Four towers on two continents.</h2>
+        <div class="st-grid" id="st-grid"></div>
+      </div>
+    </section>
+
+    <section class="join" aria-labelledby="join-title">
+      <div class="wrap join-inner">
+        <h2 class="h2" id="join-title">Run a phenocam? Put it on the map.</h2>
+        <p class="lead">Register the camera, share where its images live and pick a licence. Once the first frames are checked, the site appears on the map and anyone can process it in the Studio.</p>
+        <div class="hero-actions"><a class="btn accent" href="contribute/">Contribute a camera</a><a class="btn ghost" href="about/#contact">Ask a question</a></div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="src/pages/home.js"></script>
+</body>
+</html>

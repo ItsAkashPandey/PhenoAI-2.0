@@ -1,0 +1,24 @@
+{
+  "name": "phenoai-2",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "description": "PhenoAI 2.0 — an open, in-browser pipeline for phenocam imagery.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test tests/"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "gsap": "^3.15.1",
+    "maplibre-gl": "^6.19.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.0"
+  }
+}

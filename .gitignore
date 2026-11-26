@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+.claude/
+.taste-skill/
+tools/stations.local.json
+__pycache__/
+.env
+.env.*
