@@ -131,12 +131,48 @@ export function viewSegments(shifts, { tolerance = 2.5, minRun = 5 } = {}) {
 // ---- stroke-trained pixel classifier ----------------------------------------
 export const CLASS_NAMES = ['Target vegetation', 'Other vegetation', 'Background'];
 
+/**
+ * Per-pixel features for the classifier. No pixel position is used, so the
+ * model has to tell species apart by colour and texture rather than by where
+ * they sit in the frame. Brightness, chromaticity and texture are also taken
+ * relative to the frame itself, which keeps labels steady when light changes.
+ */
 export function pixelFeatures(rgb, w, h) {
   const n = w * h;
-  const F = 10;
+  const F = 12;
   const out = new Float32Array(n * F);
   const gray = new Float32Array(n);
-  for (let i = 0, p = 0; i < n; i++, p += 3) gray[i] = (rgb[p] + rgb[p + 1] + rgb[p + 2]) / 3;
+  const hist = new Uint32Array(256);
+  let sr = 0, sg = 0, cnt = 0;
+  for (let i = 0, p = 0; i < n; i++, p += 3) {
+    const v = (rgb[p] + rgb[p + 1] + rgb[p + 2]) / 3;
+    gray[i] = v;
+    hist[Math.min(255, v | 0)]++;
+    const t = rgb[p] + rgb[p + 1] + rgb[p + 2];
+    if (t > 30) { sr += rgb[p] / t; sg += rgb[p + 1] / t; cnt++; }
+  }
+  let acc = 0, med = 128;
+  for (let k = 0; k < 256; k++) { acc += hist[k]; if (acc >= n / 2) { med = k || 1; break; } }
+  const mr = cnt ? sr / cnt : 1 / 3, mg = cnt ? sg / cnt : 1 / 3;
+  // integral images of grey and grey^2 for local contrast at two scales
+  const I = new Float64Array((w + 1) * (h + 1)), I2 = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let rs = 0, rs2 = 0;
+    for (let x = 0; x < w; x++) {
+      const v = gray[y * w + x];
+      rs += v; rs2 += v * v;
+      I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + rs;
+      I2[(y + 1) * (w + 1) + x + 1] = I2[y * (w + 1) + x + 1] + rs2;
+    }
+  }
+  const box = (x, y, r) => {
+    const x0 = Math.max(0, x - r), y0 = Math.max(0, y - r), x1 = Math.min(w, x + r + 1), y1 = Math.min(h, y + r + 1);
+    const a = (y1 * (w + 1) + x1), b = (y0 * (w + 1) + x1), c = (y1 * (w + 1) + x0), d = (y0 * (w + 1) + x0);
+    const k = (x1 - x0) * (y1 - y0);
+    const m = (I[a] - I[b] - I[c] + I[d]) / k;
+    const v = (I2[a] - I2[b] - I2[c] + I2[d]) / k - m * m;
+    return Math.sqrt(Math.max(0, v)) / (m + 8);
+  };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x, p = i * 3, o = i * F;
     const r = rgb[p], g = rgb[p + 1], b = rgb[p + 2];
@@ -149,20 +185,34 @@ export function pixelFeatures(rgb, w, h) {
       else hue = (r - g) / (mx - mn) + 4;
     }
     hue = (hue * Math.PI) / 3;
-    let m1 = 0, m2 = 0, c = 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const yy = Math.min(h - 1, Math.max(0, y + dy)), xx = Math.min(w - 1, Math.max(0, x + dx));
-      const v = gray[yy * w + xx]; m1 += v; m2 += v * v; c++;
-    }
     out[o] = r / s; out[o + 1] = g / s; out[o + 2] = b / s;
     out[o + 3] = (2 * g - r - b) / s;
-    out[o + 4] = gray[i] / 255;
-    out[o + 5] = mx ? (mx - mn) / mx : 0;
-    out[o + 6] = Math.cos(hue); out[o + 7] = Math.sin(hue);
-    out[o + 8] = Math.sqrt(Math.max(0, m2 / c - (m1 / c) ** 2)) / 64;
-    out[o + 9] = y / h;
+    out[o + 4] = Math.min(3, gray[i] / med);
+    out[o + 5] = g / s - mg;
+    out[o + 6] = r / s - mr;
+    out[o + 7] = mx ? (mx - mn) / mx : 0;
+    out[o + 8] = Math.cos(hue); out[o + 9] = Math.sin(hue);
+    out[o + 10] = box(x, y, 1);
+    out[o + 11] = box(x, y, 3);
   }
   return { X: out, F };
+}
+
+/** 3×3 majority vote, so labels follow crowns instead of single noisy pixels. */
+export function smoothLabels(labels, w, h, classes = 3) {
+  const out = new Uint8Array(labels.length);
+  const votes = new Uint8Array(classes);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    votes.fill(0);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = y + dy, xx = x + dx;
+      if (yy >= 0 && xx >= 0 && yy < h && xx < w) votes[labels[yy * w + xx]]++;
+    }
+    let best = labels[y * w + x];
+    for (let k = 0; k < classes; k++) if (votes[k] > votes[best]) best = k;
+    out[y * w + x] = best;
+  }
+  return out;
 }
 
 /** Tiny two-layer network trained with Adam; small enough to train in a second. */

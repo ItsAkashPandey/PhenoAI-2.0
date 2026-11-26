@@ -35,3 +35,34 @@ test('auto seasons split a double-cropping record', () => {
     console.log(s.label, s.best, f.r2.toFixed(3), 'SOS', dayToISO(f.metrics.sos ?? 0), 'POS', dayToISO(f.metrics.pos), 'EOS', dayToISO(f.metrics.eos ?? 0), s.ci && s.ci.sos && (s.ci.sos[1]-s.ci.sos[0]).toFixed(1));
   }
 });
+
+test('stroke-trained classifier separates look-alike vegetation by colour and texture, not position', async () => {
+  const { pixelFeatures, trainClassifier, classify, smoothLabels } = await import('../src/engine/vision.js');
+  const W = 80, H = 60, N = W * H;
+  let seed = 9;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  // two vegetation types interleaved in checker blocks (so position cannot help), plus sky on top
+  const truth = new Uint8Array(N);
+  const rgb = new Uint8Array(N * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    let c;
+    if (y < 10) c = 2; else c = ((Math.floor(x / 10) + Math.floor(y / 10)) % 2) ? 1 : 0;
+    truth[i] = c;
+    const n = (rnd() - 0.5);
+    const [r, g, b] = c === 2 ? [190, 195, 205] : c === 0 ? [70, 120, 50] : [95, 110, 45];
+    const tex = c === 1 ? 45 * n : 8 * n; // "other" is coarser, like needle tufts against broad leaves
+    rgb[i * 3] = Math.max(0, Math.min(255, r + tex)); rgb[i * 3 + 1] = Math.max(0, Math.min(255, g + tex)); rgb[i * 3 + 2] = Math.max(0, Math.min(255, b + tex));
+  }
+  const f = pixelFeatures(rgb, W, H);
+  // label only a few blocks, as a user would paint a few crowns
+  const picks = [];
+  for (let i = 0; i < N; i++) { const x = i % W, y = Math.floor(i / W); if ((x < 20 && y >= 10 && y < 30) || (y < 10 && x < 30)) picks.push(i); }
+  const X = new Float32Array(picks.length * f.F);
+  picks.forEach((p, j) => X.set(f.X.subarray(p * f.F, p * f.F + f.F), j * f.F));
+  const model = trainClassifier(X, picks.map((p) => truth[p]), f.F);
+  const lab = smoothLabels(classify(model, f.X, N), W, H);
+  let ok = 0;
+  for (let i = 0; i < N; i++) if (lab[i] === truth[i]) ok++;
+  assert.ok(ok / N > 0.85, `accuracy ${(ok / N).toFixed(3)}`);
+});

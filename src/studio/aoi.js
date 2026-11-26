@@ -8,7 +8,7 @@ import { TimeChart } from '../charts/timechart.js';
 import { thumbUrl } from './files.js';
 import { toast, esc, ICONS } from '../shell.js';
 
-const CLASS_COLORS = ['#35d07f', '#f2a93b', '#8d99a6'];
+const CLASS_COLORS = ['#22d3ee', '#f59e0b', '#a1a1aa'];
 let mode = 'draw';
 let tool = 'polygon';
 let brushClass = 0;
@@ -64,7 +64,7 @@ function draw() {
 
   if (trained && mode === 'paint') {
     const layer = ui.showStable ? trained.freqCanvas : trained.labelCanvas;
-    ctx.save(); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = 0.55; ctx.drawImage(layer, 0, 0, W, H); ctx.restore();
+    ctx.save(); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = 0.72; ctx.drawImage(layer, 0, 0, W, H); ctx.restore();
   }
 
   S.rois.forEach((roi, i) => {
@@ -129,7 +129,7 @@ function draw() {
       ctx.lineWidth = s.radius * 2 * W;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.globalAlpha = 0.7;
+      ctx.globalAlpha = trained ? 0.22 : 0.7;
       ctx.beginPath();
       s.points.forEach(([x, y], k) => (k ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)));
       if (s.points.length === 1) ctx.lineTo(s.points[0][0] * W + 0.1, s.points[0][1] * H);
@@ -309,7 +309,7 @@ async function train() {
   offProgress?.();
   offProgress = on('train-progress', (m) => { if (btn) btn.textContent = `Classifying ${m.done}/${m.total}`; });
   try {
-    const res = await ask('train', { refId: S.refId, strokes, frameIds: ids, stability: ui.stability ?? 0.8, k: ui.zones ?? 1, follow: S.follow });
+    const res = await ask('train', { refId: S.refId, strokes, frameIds: ids, stability: ui.stability ?? 0.7, k: ui.zones ?? 1, follow: S.follow });
     const labels = new Uint8Array(res.refLabels);
     const freq = new Uint8Array(res.freq);
     trained = {
@@ -318,7 +318,7 @@ async function train() {
         const c = CLASS_COLORS[v];
         return [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16), 170];
       }),
-      freqCanvas: rasterCanvas(freq, res.w, res.h, (v) => [53, 208, 127, Math.round(v * 0.8)]),
+      freqCanvas: rasterCanvas(freq, res.w, res.h, (v) => [34, 211, 238, Math.round(v * 0.85)]),
     };
     ui.showStable = true;
   } catch (err) {
@@ -357,12 +357,12 @@ function renderPanel() {
       <div class="group"><span class="label">Brush</span>
         <div class="seg" id="cls">${CLASS_NAMES.map((n, i) => `<button type="button" aria-pressed="${brushClass === i}" data-c="${i}"><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${CLASS_COLORS[i]};margin-right:6px"></span>${n.split(' ')[0]}</button>`).join('')}</div>
         <label class="field"><span class="label">Size <span class="val">${Math.round(brush * 200)}</span></span><input class="range" type="range" id="brush" min="0.006" max="0.06" step="0.002" value="${brush}"></label>
-        <p class="hint">Paint the species you study as <b>Target</b> (e.g. wheat, oak), weeds or other trees as <b>Other</b>, and soil, sky, water or the mast as <b>Background</b>.</p>
+        <p class="hint">Paint the species you study as <b>Target</b> (e.g. wheat, oak), weeds or other trees as <b>Other</b>, and soil, sky, water or the mast as <b>Background</b>. Paint several crowns or patches of each, spread across the frame: the model learns colour and texture, not position.</p>
         <p class="small mono muted">${strokes.length} stroke${strokes.length === 1 ? '' : 's'} ${strokes.length ? '· <button class="link" id="clear-strokes" style="border:0;background:none;cursor:pointer;padding:0">clear</button>' : ''}</p></div>
-      <div class="group"><label class="field"><span class="label">Keep pixels that are target in at least <span class="val">${Math.round((ui.stability ?? 0.8) * 100)}%</span> of frames</span><input class="range" type="range" id="stab" min="0.5" max="1" step="0.05" value="${ui.stability ?? 0.8}"></label>
+      <div class="group"><label class="field"><span class="label">Keep pixels that are target in at least <span class="val">${Math.round((ui.stability ?? 0.7) * 100)}%</span> of frames</span><input class="range" type="range" id="stab" min="0.5" max="1" step="0.05" value="${ui.stability ?? 0.7}"></label>
         <label class="field"><span>Split into zones</span><select class="select" id="zones">${[1, 2, 3, 4].map((k) => `<option ${k === (ui.zones ?? 1) ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
         <button class="btn accent" id="train" ${new Set(strokes.map((s) => s.cls)).size < 2 ? 'disabled' : ''}>Train and find stable pixels</button>
-        ${trained ? `<div class="note good">${Math.round(trained.stableShare * 100)}% of the frame is target in ≥${Math.round((ui.stability ?? 0.8) * 100)}% of ${trained.frames} frames.</div>
+        ${trained ? `<div class="note good">${Math.round(trained.stableShare * 100)}% of the frame is target in ≥${Math.round((ui.stability ?? 0.7) * 100)}% of ${trained.frames} frames.</div>
           <div class="seg" id="layer"><button type="button" aria-pressed="${!ui.showStable}" data-l="0">Classes</button><button type="button" aria-pressed="${!!ui.showStable}" data-l="1">Stability</button></div>
           ${trained.zones.map((z, i) => `<button class="btn sm ghost" data-zone="${i}">Add ${trained.zones.length > 1 ? `zone ${i + 1}` : 'stable area'} as AOI · ${Math.round(z.share * 100)}%</button>`).join('')}` : ''}</div>` : ''}
     ${mode === 'panel' ? `

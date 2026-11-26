@@ -3,7 +3,7 @@
 
 import { readExif } from './exif.js';
 import { quality, rasterPolygon, autoRois, decodeMask, encodeMask } from './pixels.js';
-import { decodeNdviImage, edgeMap, registerShift, pixelFeatures, trainClassifier, classify } from './vision.js';
+import { decodeNdviImage, edgeMap, registerShift, pixelFeatures, trainClassifier, classify, smoothLabels } from './vision.js';
 
 const store = new Map(); // id -> { rgb, w, h, type, ndvi? }
 const shifts = new Map(); // id -> { dx, dy } in thumbnail pixels
@@ -220,13 +220,13 @@ self.onmessage = async (e) => {
     const X = new Float32Array(idx.length * F);
     idx.forEach((p, j) => X.set(feats.X.subarray(p * F, p * F + F), j * F));
     const model = trainClassifier(X, lab, F);
-    const refLabels = classify(model, feats.X, w * h);
+    const refLabels = smoothLabels(classify(model, feats.X, w * h), w, h);
 
     const frames = msg.frameIds.map((id) => [id, store.get(id)]).filter(([, im]) => im && im.w === w && im.h === h);
     const freq = new Uint16Array(w * h);
     let k = 0;
     for (const [id, im] of frames) {
-      const lbl = classify(model, pixelFeatures(im.rgb, w, h).X, w * h);
+      const lbl = smoothLabels(classify(model, pixelFeatures(im.rgb, w, h).X, w * h), w, h);
       const s = msg.follow ? shifts.get(id) : null;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         // map back into reference geometry when the camera moved
