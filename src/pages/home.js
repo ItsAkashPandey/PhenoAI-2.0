@@ -21,7 +21,7 @@ const sources = document.querySelector('.sources');
 
 
 const getJSON = (p) => fetch(asset(p)).then((r) => r.json());
-const STAGE_NAMES = ['dormant', 'green-up', 'mature', 'senescence'];
+const STAGE_NAMES = ['dormant', 'green-up', 'peak', 'senescence'];
 
 // ---- data shared by the hero, the year moment and the chain previews --------------
 const kvkP = getJSON('data/stations/kvk-p2.json');
@@ -156,20 +156,20 @@ const PREVIEWS = [
     return `<table class="mini-tbl"><thead><tr><th>Camera</th><th>Pattern</th><th class="num">RGB</th><th class="num">IR</th><th class="num">NDVI</th><th class="num">Color</th></tr></thead>
       <tbody>${cams.map((c) => `<tr><td><b>Photo${c.id.endsWith('2') ? 2 : 1}</b></td><td>NAME_YYYY_MM_DD_HH_MM_SS</td><td class="num">${n(c, 'RGB')}</td><td class="num">${n(c, 'IR')}</td><td class="num">${n(c, 'NDVI')}</td><td class="num">${n(c, 'Color')}</td></tr>`).join('')}</tbody></table>
       <div class="mini-thumbs">${[10, 50, 95, 140].map((i) => `<figure><img src="${demo(man.files[i])}" alt="" loading="lazy"></figure>`).join('')}</div>
-      <p class="small muted">Photo2_2026_02_10_12_15_51_ir.jpg → camera Photo2 · IR · 10 Feb 2026 12:15. Counts are the station’s two cameras.</p>`;
+      <p class="small muted mono">Photo2_2026_02_10_12_15_51_ir.jpg → Photo2 · IR · 10 Feb 2026 12:15</p>`;
   },
   async () => {
     const man = await manifestP;
     const by = (d) => man.files.find((f) => f.includes(d));
     const picks = [['2025_12_20', 'blurred'], ['2026_01_10', ''], ['2026_01_02', 'blurred'], ['2026_02_16', '']];
     return `<div class="mini-thumbs">${picks.map(([d, tag]) => `<figure class="${tag ? 'out' : ''}"><img src="${demo(by(d))}" alt="" loading="lazy">${tag ? `<span class="tag ${tag}">${tag}</span>` : ''}</figure>`).join('')}</div>
-      <table class="mini-tbl"><tbody><tr><td>Kept</td><td class="num">159</td></tr><tr><td>Blurred by winter fog</td><td class="num">8</td></tr><tr><td>Outside 10:00–14:00</td><td class="num">7</td></tr></tbody></table>`;
+      <table class="mini-tbl"><tbody><tr><td>Kept</td><td class="num">159</td></tr><tr><td>Blurred (winter fog)</td><td class="num">8</td></tr><tr><td>Outside 10:00–14:00</td><td class="num">7</td></tr></tbody></table>`;
   },
   async () => {
     const man = await manifestP;
     const poly = (p, c, dash) => `<polygon points="${p.map(([x, y]) => `${x * 100},${y * 75}`).join(' ')}" fill="${c}22" stroke="${c}" stroke-width="0.5" ${dash ? 'stroke-dasharray="1.2 1"' : ''}/>`;
     return `<div class="mini-aoi"><img src="${demo(man.files[118])}" alt="Reference frame with the crop area and the reference panel outlined"><svg viewBox="0 0 100 75" preserveAspectRatio="none">${poly(man.roi, '#35d07f')}${poly(man.panel, '#ffffff', true)}</svg></div>
-      <p class="small muted">Green: the crop area. Dashed: the white reference panel used for calibration.</p>`;
+      <p class="small muted">Green: crop area. Dashed: white panel.</p>`;
   },
   async () => {
     const st = await kvkP;
@@ -200,7 +200,7 @@ const PREVIEWS = [
       ${[['Start of season', 'sos'], ['Peak', 'pos'], ['End of season', 'eos']].map(([l, k]) => `<tr><td>${l}</td>${s.res.seasons.map((se) => `<td>${fmtDate(se.fits[se.best].metrics[k])}</td>`).join('')}</tr>`).join('')}
       <tr><td>Length of season</td>${s.res.seasons.map((se) => `<td class="num">${Math.round(se.fits[se.best].metrics.los)} d</td>`).join('')}</tr>
       <tr><td>Peak GCC</td>${s.res.seasons.map((se) => `<td class="num">${se.fits[se.best].metrics.peak.toFixed(3)}</td>`).join('')}</tr></tbody></table>
-      <p class="small muted">Plus green-up onset, maturity, senescence and dormancy, 10–90% thresholds, rates, integrated greenness and bootstrap intervals in the Studio.</p>`;
+      <p class="small muted">The Studio also gives green-up, maturity, senescence, dormancy, 10–90% dates and uncertainty.</p>`;
   },
 ];
 function sample() {
@@ -237,7 +237,7 @@ selectStep(0);
   svg.innerHTML = g;
   const [cams, stations, mirrored] = await Promise.all([getJSON('data/phenocam/cameras.json').catch(() => []), getJSON('data/stations.json'), getJSON('data/phenocam/mirrored.json').catch(() => ({ series: [] }))]);
   document.querySelector('#cam-count').textContent = cams.length.toLocaleString('en');
-  document.querySelector('#src-pc').textContent = `${cams.length.toLocaleString('en')} public cameras on the map; ${mirrored.series.length} long records ready to fit.`;
+  document.querySelector('#src-pc').textContent = `${cams.length.toLocaleString('en')} sites on the map. ${mirrored.series.length} records ready to fit.`;
   let dots = cams.filter((c) => Number.isFinite(c.lat)).map((c) => { const [x, y] = P(c.lon, c.lat); return `<circle class="pc" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.3"/>`; }).join('');
   fetch('https://amfcdn.lbl.gov/api/v1/site_display/AmeriFlux').then((r) => r.json()).then((af) => {
     const rings = af.map((s) => P(+s.GRP_LOCATION?.LOCATION_LONG, +s.GRP_LOCATION?.LOCATION_LAT)).filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y)).map(([x, y]) => `<circle class="af" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.7"/>`).join('');
@@ -252,7 +252,7 @@ selectStep(0);
   const ar = await getJSON('data/archive/index.json').catch(() => null);
   if (ar) {
     const n = ar.cameras.reduce((a, c) => a + Object.values(c.counts).reduce((x, y) => x + y, 0), 0);
-    document.querySelector('#src-ar').textContent = `${n.toLocaleString('en')} full-size frames from four tower stations, streamed from cloud storage.`;
+    document.querySelector('#src-ar').textContent = `${n.toLocaleString('en')} full-size images from four tower stations.`;
   }
 })();
 

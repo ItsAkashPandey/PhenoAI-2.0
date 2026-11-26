@@ -95,3 +95,24 @@ export const PALETTE = ['#116b3d', '#c0701f', '#2f6fb0', '#8a3f8f', '#4f8a2b', '
 export const MODEL_COLORS = { beck: '#116b3d', elmore: '#2f6fb0', zhang: '#c0701f', gauss: '#8a3f8f', single: '#4f8a2b', gam: '#121413', sg: '#8b8f8c' };
 
 export function setStep(i) { S.step = i; emit('step', i); }
+
+export const STEP_NAMES = ['Files', 'Clean', 'AOI', 'Extract', 'Fit', 'Phenology'];
+
+/** Same frame for every step: where you are, what to do, and the way on. */
+export function panelHTML({ step, title, hint = '', body, next = true, nextDisabled = false, foot = '' }) {
+  const nextName = STEP_NAMES[step + 1];
+  return `<div class="panel-inner">
+      <header class="panel-head"><span class="step-tag">Step ${step + 1} of ${STEP_NAMES.length}</span><h2>${title}</h2>${hint ? `<p class="intro">${hint}</p>` : ''}</header>
+      ${body}
+    </div>
+    <div class="panel-foot">
+      ${step > 0 ? '<button class="btn ghost" type="button" data-nav="back">Back</button>' : ''}
+      ${foot}
+      ${next && nextName ? `<button class="btn accent" type="button" data-nav="next" ${nextDisabled ? 'disabled' : ''}>Next: ${nextName}</button>` : ''}
+    </div>`;
+}
+
+export function bindNav(p, step) {
+  p.querySelector('[data-nav=back]')?.addEventListener('click', () => setStep(step - 1));
+  p.querySelector('[data-nav=next]')?.addEventListener('click', () => setStep(step + 1));
+}

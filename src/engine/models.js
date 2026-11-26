@@ -3,7 +3,7 @@
 // Parametric models also expose their parameter names and bounds so the
 // Studio can let people move them by hand and refit from there.
 
-import { levenbergMarquardt, solve, quantile } from './linalg.js';
+import { levenbergMarquardt, solve, quantile, parameterErrors, t975 } from './linalg.js';
 import { savgol, dailyGrid, loess } from './series.js';
 
 const sig = (z) => 1 / (1 + Math.exp(-Math.max(-60, Math.min(60, z))));
@@ -95,6 +95,13 @@ export function gridOf(x) {
   return g;
 }
 
+/** Estimate table for a parametric fit: standard errors and 95% intervals. */
+export function errors(id, params, x, y, lower, upper) {
+  const se = parameterErrors(curves[id], x, y, params, lower, upper);
+  const t = t975(x.length - params.length);
+  return { se, ci: params.map((v, i) => (se[i] == null ? null : [v - t * se[i], v + t * se[i]])) };
+}
+
 /** Evaluate a parametric model by hand (used by the parameter sliders). */
 export function evaluate(id, params, x, y) {
   const f = curves[id];
@@ -109,7 +116,7 @@ function fitParametric(id, x, y, p0) {
   const [lower, upper] = spec.bounds(s);
   const start = (p0 || spec.init(s)).map((v, i) => Math.min(upper[i], Math.max(lower[i], v)));
   const fit = levenbergMarquardt(curves[id], x, y, start, { lower, upper, maxIter: 300 });
-  return { ...evaluate(id, fit.params, x, y), converged: fit.converged, lower, upper };
+  return { ...evaluate(id, fit.params, x, y), ...errors(id, fit.params, x, y, lower, upper), converged: fit.converged, lower, upper };
 }
 
 function zhang(x, y) {

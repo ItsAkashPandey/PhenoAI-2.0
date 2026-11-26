@@ -19,10 +19,10 @@ document.querySelector('#licence').addEventListener('click', (e) => {
 });
 
 document.querySelector('#locate').addEventListener('click', () => {
-  if (!navigator.geolocation) return toast('This browser cannot share a location.', { error: true });
+  if (!navigator.geolocation) return toast('Location not available in this browser.', { error: true });
   navigator.geolocation.getCurrentPosition(
     (p) => { form.lat.value = p.coords.latitude.toFixed(5); form.lon.value = p.coords.longitude.toFixed(5); },
-    () => toast('Location was not shared. Type the coordinates instead.', { error: true }),
+    () => toast('Location not shared. Enter coordinates.', { error: true }),
     { enableHighAccuracy: true, timeout: 10000 },
   );
 });
@@ -41,7 +41,7 @@ sampleInput.addEventListener('change', async () => {
   }));
   grid.innerHTML = info.map(({ f, t }) => `<figure><img src="${URL.createObjectURL(f)}" alt=""><figcaption>${t ? new Date(t * 864e5).toISOString().slice(0, 10) : 'no date'}</figcaption></figure>`).join('');
   const timed = info.filter((i) => i.t != null).length;
-  document.querySelector('#sample-note').textContent = `${timed} of ${info.length} have a readable capture time${info[0] ? `; naming looks like “${info[0].meta.pattern}”` : ''}. These stay on your device; the folder link is what we use.`;
+  document.querySelector('#sample-note').textContent = `${timed} of ${info.length} have a date${info[0] ? ` · name format ${info[0].meta.pattern}` : ''}. Not uploaded.`;
 });
 
 function setError(input, msg) {
@@ -59,15 +59,15 @@ function validate() {
     setError(el, ok ? '' : msg);
     if (!ok && !first) first = el;
   };
-  need('name', (v) => v.length > 1, 'Add your name.');
-  need('email', (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Add an email we can reply to.');
-  need('site', (v) => v.length > 1, 'Name the site.');
+  need('name', (v) => v.length > 1, 'Enter your name.');
+  need('email', (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Enter a valid email.');
+  need('site', (v) => v.length > 1, 'Enter a site name.');
   need('lat', (v) => v !== '' && Math.abs(+v) <= 90 && Number.isFinite(+v), 'Latitude between −90 and 90.');
   need('lon', (v) => v !== '' && Math.abs(+v) <= 180 && Number.isFinite(+v), 'Longitude between −180 and 180.');
-  need('ecosystem', (v) => !!v, 'Choose the vegetation in view.');
-  need('link', (v) => /^https?:\/\/\S+\.\S+/.test(v), 'Paste a link that starts with https://');
+  need('ecosystem', (v) => !!v, 'Choose a vegetation type.');
+  need('link', (v) => /^https?:\/\/\S+\.\S+/.test(v), 'Enter a link starting with https://');
   const agree = form.rights.checked && form.people.checked;
-  document.querySelector('#agree-err').textContent = agree ? '' : 'Both statements are needed before we can publish the images.';
+  document.querySelector('#agree-err').textContent = agree ? '' : 'Tick both boxes.';
   if (!agree && !first) first = form.rights;
   first?.focus();
   return !first;
@@ -80,7 +80,7 @@ form.addEventListener('submit', async (e) => {
   const btn = document.querySelector('#send');
   const status = document.querySelector('#form-status');
   btn.disabled = true;
-  btn.textContent = 'Sending…';
+  btn.textContent = 'Sending';
   status.textContent = '';
   const fd = Object.fromEntries(new FormData(form).entries());
   try {
@@ -91,14 +91,14 @@ form.addEventListener('submit', async (e) => {
     form.parentElement.querySelector('.form').replaceWith(Object.assign(document.createElement('div'), {
       className: 'done-card',
       innerHTML: `<span class="tick" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
-        <h2 class="h3">Thanks — ${esc(fd.site)} is in the queue.</h2>
-        <p>We will write to ${esc(fd.email)} after looking at the first frames. Meanwhile you can run the folder through the Studio yourself.</p>
+        <h2 class="h3">${esc(fd.site)} registered</h2>
+        <p>We will email ${esc(fd.email)} after checking the images.</p>
         <a class="btn ghost" href="${asset('studio/')}">Open the Studio</a>`,
     }));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) {
-    status.textContent = `Could not send: ${err.message} Your entries are still here; try again in a moment.`;
+    status.textContent = `Not sent: ${err.message} Try again.`;
     btn.disabled = false;
-    btn.textContent = 'Send the camera details';
+    btn.textContent = 'Register camera';
   }
 });

@@ -21,6 +21,7 @@ body.app { background: var(--paper); }
 .steps button[aria-current='step'] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-1); }
 .steps button[aria-current='step'] .n { background: var(--accent); color: #fff; }
 .steps button.done .n { background: var(--accent-tint); color: var(--accent); }
+.steps .sep { width: 10px; height: 1px; background: var(--line-2); align-self: center; flex: none; }
 .steps button:disabled { opacity: 0.4; cursor: not-allowed; }
 .bar-actions { display: flex; gap: 6px; flex: 0 0 auto; }
 
@@ -32,15 +33,29 @@ body.app { background: var(--paper); }
   border-right: 1px solid var(--line); background: var(--surface); overflow-y: auto; overscroll-behavior: contain;
   display: flex; flex-direction: column;
 }
-.panel-inner { padding: 22px 22px 28px; display: grid; gap: 22px; align-content: start; }
-.panel h2 { font-size: 21px; letter-spacing: -0.02em; font-weight: 600; line-height: 1.2; }
-.panel .intro { font-size: 14px; color: var(--ink-2); margin-top: 6px; line-height: 1.5; }
-.group { display: grid; gap: 10px; }
-.group > .label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.panel-inner { padding: 20px 20px 28px; display: grid; gap: 20px; align-content: start; }
+.panel-head { display: grid; gap: 4px; }
+.step-tag { font: 500 12px/1 var(--mono); color: var(--ink-3); }
+.panel h2 { font-size: 24px; letter-spacing: -0.025em; font-weight: 600; line-height: 1.15; }
+.panel .intro { font-size: 14px; color: var(--ink-2); margin-top: 2px; line-height: 1.45; }
+.group { display: grid; gap: 8px; }
+.group > .label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink); }
+details.more { border-top: 1px solid var(--line); padding-top: 14px; }
+details.more > summary { cursor: pointer; font-size: 13.5px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; align-items: center; min-height: 32px; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::after { content: '+'; font: 400 18px var(--mono); color: var(--ink-3); }
+details.more[open] > summary::after { content: '−'; }
+details.more > div { display: grid; gap: 16px; padding-top: 12px; }
+.model-list { display: grid; gap: 2px; }
+.model-list .check { padding: 6px 0; }
+.model-list .check i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 8px; vertical-align: middle; }
+.src-row { display: grid; gap: 2px; }
+.est-tbl td, .est-tbl th { padding: 7px 10px; }
 .group > .label .val { font: 500 12.5px/1 var(--mono); color: var(--ink-2); }
 .panel hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
-.panel-foot { margin-top: auto; padding: 16px 22px; border-top: 1px solid var(--line); display: flex; gap: 8px; position: sticky; bottom: 0; background: var(--surface); }
+.panel-foot { margin-top: auto; padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; position: sticky; bottom: 0; background: var(--surface); }
 .panel-foot .btn { flex: 1; }
+.panel-foot .btn.ghost { flex: 0 0 auto; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .hint { font-size: 13px; color: var(--ink-3); line-height: 1.45; }
 .note { font-size: 13px; line-height: 1.45; padding: 10px 12px; border-radius: var(--r-sm); background: var(--paper); color: var(--ink-2); }
@@ -101,7 +116,7 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 13.5px; }
 .tag.blurred, .tag.fog { background: #dbe3ea; }
 .tag.snow { background: #e4f0f8; }
 .thumb.excluded img { opacity: 0.35; filter: grayscale(0.7); }
-.thumb.excluded::after { content: 'excluded'; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font: 600 11px var(--mono); background: var(--ink); color: #fff; padding: 4px 7px; border-radius: 6px; }
+.thumb.excluded::after { content: 'removed'; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font: 600 11px var(--mono); background: var(--ink); color: #fff; padding: 4px 7px; border-radius: 6px; }
 
 /* AOI editor */
 .viewer { position: relative; border-radius: var(--r-lg); overflow: hidden; background: #050605; user-select: none; touch-action: none; }

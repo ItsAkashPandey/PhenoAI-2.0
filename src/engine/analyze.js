@@ -1,6 +1,6 @@
 // One call from a cleaned series to per-season fits and transition dates.
 
-import { screen, detectSeasons, inSeason } from './series.js';
+import { screen, detectSeasons, inSeason, dailyGrid, savgol } from './series.js';
 import { fitModel, MODELS } from './models.js';
 import { phenometrics, bootstrap } from './phenology.js';
 
@@ -12,7 +12,19 @@ export const DEFAULTS = {
   method: 'threshold',
   threshold: 0.5,
   uncertainty: true,
+  presmooth: 'none',
 };
+
+/** Optional Savitzky–Golay pass on the season before fitting, as some workflows do. */
+export function presmooth(x, y, how) {
+  if (how !== 'sg' || x.length < 12) return y;
+  const g = dailyGrid(x.map((t, i) => ({ t, v: y[i] })), 30);
+  const sm = savgol(g.y, 15, 2);
+  return x.map((t, i) => {
+    const v = sm[Math.round(t - g.t[0])];
+    return Number.isFinite(v) ? v : y[i];
+  });
+}
 
 const ABS_KEYS = ['sos', 'pos', 'eos', 'greenup', 'maturity', 'senescence', 'dormancy'];
 
@@ -34,7 +46,7 @@ export function analyze(points, options = {}, onProgress = () => {}) {
     const pts = inSeason(clean, season);
     if (pts.length < 8) return;
     const x = pts.map((p) => p.t - season.t0);
-    const y = pts.map((p) => p.v);
+    const y = presmooth(x, pts.map((p) => p.v), o.presmooth);
     const fits = {};
     for (const id of o.models) {
       const f = fitModel(id, x, y);
@@ -43,7 +55,7 @@ export function analyze(points, options = {}, onProgress = () => {}) {
         id,
         n: f.n, k: f.k, r2: f.r2, rmse: f.rmse, mae: f.mae, aic: f.aic, aicc: f.aicc, bic: f.bic,
         converged: f.converged,
-        params: f.params, lower: f.lower, upper: f.upper,
+        params: f.params, lower: f.lower, upper: f.upper, se: f.se, ci: f.ci,
         gridX: f.gridX.map((d) => d + season.t0),
         gridY: f.gridY,
         _rel: f,

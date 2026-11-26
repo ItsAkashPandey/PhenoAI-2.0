@@ -66,3 +66,18 @@ test('stroke-trained classifier separates look-alike vegetation by colour and te
   for (let i = 0; i < N; i++) if (lab[i] === truth[i]) ok++;
   assert.ok(ok / N > 0.85, `accuracy ${(ok / N).toFixed(3)}`);
 });
+
+test('parameter standard errors shrink with less noise and cover the truth', async () => {
+  const { fitModel, curves } = await import('../src/engine/models.js');
+  const truth = [0.33, 0.46, 0.15, 90, 0.08, 230];
+  const run = (amp) => {
+    let s = 3;
+    const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647 - 0.5) * amp;
+    const x = [], y = [];
+    for (let d = 0; d < 330; d += 2) { x.push(d); y.push(curves.beck(d, truth) + rnd()); }
+    return fitModel('beck', x, y);
+  };
+  const noisy = run(0.02), clean = run(0.005);
+  assert.ok(noisy.se[3] > clean.se[3], 'SOS midpoint SE should grow with noise');
+  assert.ok(noisy.ci[3][0] < 90 && noisy.ci[3][1] > 90, `CI ${noisy.ci[3]} should cover 90`);
+});

@@ -1,6 +1,6 @@
 // Step 6 — phenology: every phenophase per season, context data and downloads.
 
-import { S, emit, fmt, MODEL_COLORS } from './state.js';
+import { S, emit, fmt, MODEL_COLORS, panelHTML, bindNav } from './state.js';
 import { MODELS } from '../engine/models.js';
 import { phenometrics } from '../engine/phenology.js';
 import { parseTable, dailyColumn } from '../engine/parsers.js';
@@ -39,23 +39,23 @@ export function phases(si) {
 }
 
 const ROWS = [
-  ['Green-up onset', 'greenupOnset', 'curvature'],
+  ['Green-up onset (curvature)', 'greenupOnset', 'curvature'],
   ['10% of amplitude, rising', 'up10', 'date'],
   ['25% of amplitude, rising', 'up25', 'date'],
   ['50% of amplitude, rising', 'up50', 'date'],
-  ['Steepest green-up', 'steepestRise', 'date'],
-  ['Maturity', 'maturity', 'curvature'],
+  ['Max green-up rate', 'steepestRise', 'date'],
+  ['Maturity (curvature)', 'maturity', 'curvature'],
   ['Peak (POS)', 'peak', 'date'],
-  ['Senescence onset', 'senescenceOnset', 'curvature'],
-  ['Steepest senescence', 'steepestFall', 'date'],
+  ['Senescence onset (curvature)', 'senescenceOnset', 'curvature'],
+  ['Max senescence rate', 'steepestFall', 'date'],
   ['50% of amplitude, falling', 'down50', 'date'],
   ['25% of amplitude, falling', 'down25', 'date'],
   ['10% of amplitude, falling', 'down10', 'date'],
-  ['Dormancy', 'dormancy', 'curvature'],
+  ['Dormancy (curvature)', 'dormancy', 'curvature'],
 ];
 
 function dateCell(t) {
-  return t == null ? '<td class="muted">not reached</td>' : `<td><span>${fmt.date(t)}</span> <span class="mono muted small">DOY ${fmt.doy(t)}</span></td>`;
+  return t == null ? '<td class="muted">—</td>' : `<td><span>${fmt.date(t)}</span> <span class="mono muted small">DOY ${fmt.doy(t)}</span></td>`;
 }
 
 function sheet(list) {
@@ -67,8 +67,8 @@ function sheet(list) {
     <tr><td>Length of season</td>${list.map((p) => `<td class="num">${p.los == null ? '—' : `${Math.round(p.los)} d`}</td>`).join('')}</tr>
     <tr><td>Peak value</td>${list.map((p) => `<td class="num">${fmt.n(p.peakValue, 4)}</td>`).join('')}</tr>
     <tr><td>Amplitude</td>${list.map((p) => `<td class="num">${fmt.n(p.amplitude, 4)}</td>`).join('')}</tr>
-    <tr><td>Integrated greenness (SOS–EOS)</td>${list.map((p) => `<td class="num">${fmt.n(p.auc, 2)}</td>`).join('')}</tr>
-    <tr><td>Fastest rise / fall per day</td>${list.map((p) => `<td class="num">${fmt.n(p.riseRate, 4)} / ${fmt.n(p.fallRate, 4)}</td>`).join('')}</tr>
+    <tr><td>Area under curve (SOS–EOS)</td>${list.map((p) => `<td class="num">${fmt.n(p.auc, 2)}</td>`).join('')}</tr>
+    <tr><td>Max rise / fall per day</td>${list.map((p) => `<td class="num">${fmt.n(p.riseRate, 4)} / ${fmt.n(p.fallRate, 4)}</td>`).join('')}</tr>
     ${S.context.weather ? `<tr><td>GDD at SOS / POS (base ${gddBase} °C)</td>${list.map((p) => `<td class="num">${fmt.int(p.gddSos)} / ${fmt.int(p.gddPos)}</td>`).join('')}</tr>` : ''}
     <tr><td>Model</td>${list.map((p) => `<td>${MODELS.find((m) => m.id === p.model).name}${p.edited ? ' · edited' : ''}</td>`).join('')}</tr>
     <tr><td>R² · RMSE</td>${list.map((p) => `<td class="num">${fmt.n(p.r2, 3)} · ${fmt.n(p.rmse, 4)}</td>`).join('')}</tr>
@@ -137,20 +137,19 @@ function fittedDaily() {
 }
 
 async function loadWeather() {
-  if (S.site.lat == null) return toast('Add the site latitude and longitude in Files first.', { error: true });
+  if (S.site.lat == null) return toast('Enter latitude and longitude in Files first.', { error: true });
   const pts = S.analysis.points;
   const a = fmt.iso(pts[0].t - 30), b = fmt.iso(pts[pts.length - 1].t);
-  toast('Fetching daily weather…');
   S.context.weather = await weather(S.site.lat, S.site.lon, a, b);
   S.context.layer = 'w:temperature_2m_mean';
 }
 
 async function loadModis(id) {
-  if (S.site.lat == null) return toast('Add the site latitude and longitude in Files first.', { error: true });
+  if (S.site.lat == null) return toast('Enter latitude and longitude in Files first.', { error: true });
   const pts = S.analysis.points;
   const a = fmt.iso(pts[0].t - 20), b = fmt.iso(pts[pts.length - 1].t + 5);
   const btn = document.querySelector('#modis-go');
-  S.context.modis[id] = await modis(id, S.site.lat, S.site.lon, a, b, (pr) => { if (btn) btn.textContent = `Fetching ${Math.round(pr * 100)}%`; });
+  S.context.modis[id] = await modis(id, S.site.lat, S.site.lon, a, b, (pr) => { if (btn) btn.textContent = `${Math.round(pr * 100)}%`; });
   S.context.layer = `m:${id}`;
 }
 
@@ -174,28 +173,28 @@ export default {
     const layers = contextLayers();
     const layer = layers.find((l) => l.id === S.context.layer) || layers[0];
     const noSite = S.site.lat == null;
-    p.innerHTML = `<div class="panel-inner">
-      <div><h2>Phenology</h2><p class="intro">Every transition the fitted curves support, per season, with the drivers beside them.</p></div>
-      <div class="group"><span class="label">Bring in context</span>
-        ${noSite ? '<p class="note warn">Add latitude and longitude in Files to fetch weather and satellite data.</p>' : `<p class="hint mono">${fmt.n(S.site.lat, 4)}, ${fmt.n(S.site.lon, 4)}</p>`}
-        <button class="btn ghost sm" id="w-go" ${noSite ? 'disabled' : ''}>${S.context.weather ? 'Weather loaded ✓' : 'Daily weather (ERA5 via Open-Meteo)'}</button>
+    p.innerHTML = panelHTML({ step: 5, title: 'Phenology', next: false,
+      foot: `<button class="btn accent" type="button" id="dl-main">${ICONS.download} Download .xlsx</button>`,
+      body: `
+      <div class="group"><span class="label">Add data</span>
+        ${noSite ? '<p class="note warn">Enter latitude and longitude in Files first.</p>' : `<p class="hint mono">${fmt.n(S.site.lat, 4)}, ${fmt.n(S.site.lon, 4)}</p>`}
+        <button class="btn ghost sm" id="w-go" ${noSite || S.context.weather ? 'disabled' : ''}>${S.context.weather ? 'Weather added' : 'Add weather (ERA5)'}</button>
         <div class="row2"><select class="select" id="modis-id" aria-label="Satellite product">${MODIS.map((m) => `<option value="${m.id}">${m.name}</option>`).join('')}</select>
-          <button class="btn ghost sm" id="modis-go" ${noSite ? 'disabled' : ''}>Add satellite</button></div>
-        <button class="btn ghost sm" id="file-go">${S.context.file ? `File: ${esc(S.context.file.name)}` : 'Flux tower or logger file'}</button>
-        <p class="hint">AmeriFlux BASE, FLUXNET and Campbell TOA5 files are read in place; GPP and NEE columns are picked up automatically.</p>
+          <button class="btn ghost sm" id="modis-go" ${noSite ? 'disabled' : ''}>Add MODIS</button></div>
+        <button class="btn ghost sm" id="file-go">${S.context.file ? esc(S.context.file.name) : 'Add flux or logger file'}</button>
+        <p class="hint">AmeriFlux, FLUXNET or Campbell TOA5 (.csv, .dat).</p>
       </div>
-      ${S.context.weather ? `<label class="field"><span>Base temperature for degree days (°C)</span><input class="input mono" id="gdd-base" type="number" step="0.5" value="${gddBase}"></label>` : ''}
-      <div class="group"><span class="label">Download</span>
-        ${S.source === 'images' ? `<button class="btn ghost sm" id="dl-xlsx">${ICONS.download} Everything as Excel (.xlsx)</button>` : `<button class="btn ghost sm" id="dl-xlsx2">${ICONS.download} Results as Excel (.xlsx)</button>`}
+      ${S.context.weather ? `<label class="field"><span>GDD base temperature (°C)</span><input class="input mono" id="gdd-base" type="number" step="0.5" value="${gddBase}"></label>` : ''}
+      <div class="group"><span class="label">Other downloads</span>
         <div class="row2"><button class="btn ghost sm" id="dl-csv">Phenophases CSV</button><button class="btn ghost sm" id="dl-json">Project JSON</button></div>
-        <div class="row2"><button class="btn ghost sm" id="dl-png">Chart PNG</button><button class="btn ghost sm" id="dl-svg">Chart SVG</button></div></div>
-    </div>`;
+        <div class="row2"><button class="btn ghost sm" id="dl-png">Chart PNG</button><button class="btn ghost sm" id="dl-svg">Chart SVG</button></div></div>` });
+    bindNav(p, 5);
 
     const guard = async (fn, btn) => {
       const label = btn?.textContent;
-      if (btn) { btn.disabled = true; btn.textContent = 'Fetching…'; }
+      if (btn) { btn.disabled = true; btn.textContent = 'Loading'; }
       try { await fn(); emit('rerender'); }
-      catch (err) { toast(`Could not load: ${err.message}`, { error: true, ms: 6000 }); if (btn) { btn.disabled = false; btn.textContent = label; } }
+      catch (err) { toast(`Load failed: ${err.message}`, { error: true, ms: 6000 }); if (btn) { btn.disabled = false; btn.textContent = label; } }
     };
     p.querySelector('#w-go').onclick = (e) => guard(loadWeather, e.currentTarget);
     p.querySelector('#modis-go').onclick = (e) => guard(() => loadModis(p.querySelector('#modis-id').value), e.currentTarget);
@@ -228,8 +227,7 @@ export default {
     const extra = [{ name: 'Phenophases', rows: toRows(phenoRows()) }, { name: 'Model fits', rows: toRows(fitRows()) }, { name: 'Fitted curves', rows: curveRows() },
       { name: 'Daily series', rows: [['date', 'value', 'kept'], ...a.points.map((pt, i) => [fmt.iso(pt.t), pt.v, a.keep[i] ? 1 : 0])] }];
     const base = S.name.replace(/[^\w-]+/g, '_');
-    p.querySelector('#dl-xlsx')?.addEventListener('click', () => exportWorkbook(extra));
-    p.querySelector('#dl-xlsx2')?.addEventListener('click', () => download(workbook([...extra, { name: 'Settings', rows: [['Setting', 'Value'], ['Series', S.series.label], ['Season mode', S.options.seasonMode], ['Outlier screen', S.options.screen], ['Method', S.options.method], ['Threshold', S.options.threshold]] }]), `${base}_phenoai.xlsx`));
+    p.querySelector('#dl-main').addEventListener('click', () => (S.source === 'images' ? exportWorkbook(extra) : download(workbook([...extra, { name: 'Settings', rows: [['Setting', 'Value'], ['Series', S.series.label], ['Season mode', S.options.seasonMode], ['Outlier screen', S.options.screen], ['Method', S.options.method], ['Threshold', S.options.threshold]] }]), `${base}_phenoai.xlsx`)));
     p.querySelector('#dl-csv').onclick = () => download(toCSV(toRows(phenoRows())), `${base}_phenophases.csv`);
     p.querySelector('#dl-json').onclick = () => download(JSON.stringify({
       software: 'PhenoAI 2.0', created: new Date().toISOString(), name: S.name, site: S.site, source: S.source, camera: S.camera, hours: S.hours, exclude: S.exclude,
@@ -247,14 +245,14 @@ export default {
       corr = lp?.length ? correlate(fittedDaily(), lp) : null;
     }
     st.innerHTML = `<div class="stage-inner">
-      <div class="card"><div class="card-head"><h3>Phenophases by season</h3><span class="small muted">${S.options.method === 'threshold' ? `SOS/EOS at ${Math.round(S.options.threshold * 100)}% of amplitude` : `SOS/EOS by ${S.options.method}`}</span></div>
+      <div class="card"><div class="card-head"><h3>Phenophases</h3><span class="small muted">${S.options.method === 'threshold' ? `SOS/EOS at ${Math.round(S.options.threshold * 100)}% of amplitude` : `SOS/EOS by ${S.options.method === 'derivative' ? 'max rate' : 'curvature'}`}</span></div>
         ${ribbon(list)}
         <div class="legend" style="margin:12px 0 16px"><span><i style="background:var(--dormant)"></i>dormant</span><span><i style="background:var(--greenup)"></i>green-up</span><span><i style="background:var(--peak)"></i>mature</span><span><i style="background:var(--senescence)"></i>senescence</span></div>
         ${sheet(list)}</div>
-      <div class="card"><div class="card-head"><h3>${layer ? 'Greenness against its drivers' : 'Fitted seasons'}</h3>
-        ${layers.length ? `<select class="select" id="layer" style="max-width:340px;min-height:36px" aria-label="Context variable">${layers.map((l) => `<option value="${l.id}" ${l.id === layer?.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>` : '<span class="small muted">Add weather, satellite or flux data on the left to compare.</span>'}</div>
+      <div class="card"><div class="card-head"><h3>${layer ? 'Compare with drivers' : 'Fitted curves'}</h3>
+        ${layers.length ? `<select class="select" id="layer" style="max-width:340px;min-height:36px" aria-label="Context variable">${layers.map((l) => `<option value="${l.id}" ${l.id === layer?.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>` : '<span class="small muted">Add weather, MODIS or flux data to compare.</span>'}</div>
         <div id="ph-chart"></div>
-        ${corr ? `<p class="small" style="margin-top:10px">Pearson r with the fitted curve: <b class="mono">${fmt.n(corr.r0, 2)}</b> on ${corr.n0} days. Strongest at a ${corr.lag === 0 ? 'zero' : `${Math.abs(corr.lag)}-day`} lag${corr.lag ? ` (${corr.lag > 0 ? 'driver after greenness' : 'driver leads greenness'})` : ''}: <b class="mono">${fmt.n(corr.r, 2)}</b>.</p>` : ''}
+        ${corr ? `<p class="small mono" style="margin-top:10px">r = ${fmt.n(corr.r0, 2)} (n = ${corr.n0}) · best lag ${corr.lag > 0 ? '+' : ''}${corr.lag} d: r = ${fmt.n(corr.r, 2)}</p>` : ''}
       </div></div>`;
     st.querySelector('#layer')?.addEventListener('change', (e) => { S.context.layer = e.target.value; emit('rerender'); });
     const ch = new TimeChart(st.querySelector('#ph-chart'), { height: 380, yLabel: S.series.label.split(' · ').slice(-2, -1)[0] || 'Value', yFormat: (v) => v.toFixed(3) });

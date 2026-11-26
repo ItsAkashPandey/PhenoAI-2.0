@@ -10,7 +10,7 @@
   background: linear-gradient(90deg, rgb(10 12 11 / 0.92) 0%, rgb(10 12 11 / 0.72) 36%, rgb(10 12 11 / 0) 66%), linear-gradient(0deg, rgb(10 12 11 / 0.85), rgb(10 12 11 / 0) 34%);
 }
 .hero-copy { padding: calc(var(--nav-h) + 12vh) 0 clamp(88px, 14vh, 150px); display: grid; gap: 22px; max-width: 760px; margin-left: max(var(--gutter), calc((100vw - 1240px) / 2)); width: auto; }
-.hero h1 { max-width: 12ch; }
+.hero h1 { max-width: 16ch; font-size: clamp(42px, 5.6vw, 84px); }
 .hero .lead { max-width: 54ch; }
 .hero-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 .hero-fact { font-size: 13px; color: var(--night-ink-2); letter-spacing: 0; }

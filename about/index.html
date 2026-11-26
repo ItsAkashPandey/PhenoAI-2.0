@@ -3,94 +3,121 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>About and method · PhenoAI 2.0</title>
-  <meta name="description" content="How PhenoAI 2.0 turns phenocam images into phenophase dates: naming, cleaning, areas of interest, panel calibration, indices, seasons, curve models and transition dates." />
+  <title>Method · PhenoAI 2.0</title>
+  <meta name="description" content="Processing steps, indices, curve models and phenophase definitions used by PhenoAI 2.0." />
   <meta name="theme-color" content="#f5f4ef" />
   <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
-  <meta property="og:title" content="About PhenoAI 2.0" />
+  <meta property="og:title" content="Method · PhenoAI 2.0" />
   <meta property="og:image" content="../og.jpg" />
 </head>
 <body class="page">
   <main id="main">
     <header class="page-head wrap">
       <p class="eyebrow">About</p>
-      <h1 class="h1">How the Studio gets from pixels to dates.</h1>
-      <p class="lead">PhenoAI 2.0 is the browser edition of PhenoAI, a Python framework for close-range time-lapse phenocam data. It keeps the same processing chain, adds the steps that field seasons kept asking for, and runs without an install.</p>
+      <h1 class="h1">Method and data</h1>
+      <p class="lead">PhenoAI 2.0 is the browser version of PhenoAI, a Python package for phenocam images (Kumar et al., 2025). This page lists each processing step, the formulas and the data sources.</p>
     </header>
     <div class="wrap doc">
       <nav class="toc" aria-label="On this page">
-        <a href="#method">The chain</a><a href="#aoi">Areas and the panel</a><a href="#models">Curve models</a><a href="#phases">Phenophases</a><a href="#data">Data sources</a><a href="#privacy">Privacy</a><a href="#cite">How to cite</a><a href="#contact">Contact and feedback</a>
+        <a href="#method">Steps</a><a href="#aoi">Area of interest</a><a href="#models">Curve models</a><a href="#phases">Phenophases</a><a href="#data">Data sources</a><a href="#privacy">Privacy</a><a href="#cite">Citation</a><a href="#contact">Contact</a>
       </nav>
       <div class="prose">
         <section id="method">
-          <h2>The chain</h2>
-          <ol>
-            <li><b>Files.</b> Each file name is split into a camera prefix, a timestamp and an image type. Names such as <code>Photo2_2026_02_10_12_15_51_ir.jpg</code>, <code>harvard_2020_06_01_120005.jpg</code> or <code>IMG_20240810_102925.jpg</code> are recognised; folders named RGB, IR, NDVI or Color fill in the type when the name is silent, and EXIF capture time is used last. Frames of one camera taken within three minutes of each other are treated as one capture, which pairs RGB with IR and NDVI frames.</li>
-            <li><b>Clean.</b> Every frame gets a brightness, contrast, sharpness (variance of the Laplacian), saturation, clipped-pixel share and a snow-like share. Flags compare a frame with the camera’s own median, so one rule works across cameras: <i>dark</i> below a mean of 45/255, <i>overexposed</i> above 25% clipped pixels, <i>blurred</i> below 35% of the median sharpness, <i>fog</i> below 45% of the median contrast with low saturation, <i>snow</i> above 30% bright colourless pixels. Frames outside the chosen hours (10:00–14:00 by default) are left out.</li>
-            <li><b>Area of interest.</b> See the next section.</li>
-            <li><b>Extract.</b> Mean red, green and blue inside each area give the chromatic coordinates and two more indices:
-              <div class="formula">GCC = G / (R + G + B)<br>RCC = R / (R + G + B)<br>BCC = B / (R + G + B)<br>ExG = 2·GCC − RCC − BCC<br>GRVI = (G − R) / (G + R)<br>Camera NDVI = (NIR − R) / (NIR + R)</div>
-              Values are summarised per day as the mean, standard deviation and the 50th, 75th and 90th percentiles of that day’s frames, the same layout as PhenoCam one-day summary files.</li>
-            <li><b>Seasons and screening.</b> The daily series is screened with a rolling median ± 3 MAD (Hampel) or a rolling IQR rule, then split into seasons. Automatic splitting cuts at troughs of a smoothed series that are separated by a real peak, so double cropping yields two seasons and a crop sown in November stays whole into April. Calendar years and a custom season start are also available.</li>
-            <li><b>Fit and phenophases.</b> Every selected model is fitted to each season, ranked by AICc, and its curve is read for transition dates. Bootstrap resampling of residuals gives a 95% interval for the chosen model.</li>
-          </ol>
+          <h2>Steps</h2>
+          <h3>1. Files</h3>
+          <p>Camera name, image type and time are read from the file name, for example <code>Photo2_2026_02_10_12_15_51_ir.jpg</code> or <code>harvard_2020_06_01_120005.jpg</code>. If the name has no type, the folder name is used (RGB, IR, NDVI, Color). If it has no time, the EXIF time is used. IR and NDVI images taken within 3 minutes of an RGB image are paired with it.</p>
+          <h3>2. Clean</h3>
+          <div class="tbl-scroll"><table class="tbl-doc">
+            <thead><tr><th>Flag</th><th>Rule</th></tr></thead>
+            <tbody>
+              <tr><td>Dark</td><td>Mean brightness below 45 of 255</td></tr>
+              <tr><td>Overexposed</td><td>More than 25% of pixels at 250 or above</td></tr>
+              <tr><td>Blurred</td><td>Sharpness (variance of the Laplacian) below 35% of the camera median</td></tr>
+              <tr><td>Fog or haze</td><td>Contrast below 45% of the camera median and low saturation</td></tr>
+              <tr><td>Snow</td><td>More than 30% bright, colourless pixels</td></tr>
+              <tr><td>Time of day</td><td>Outside the chosen hours (default 10:00–14:00)</td></tr>
+            </tbody></table></div>
+          <h3>3. Area of interest</h3>
+          <p>See the next section.</p>
+          <h3>4. Extract</h3>
+          <p>Mean R, G and B inside the area are calculated for each image, then the indices:</p>
+          <div class="formula">GCC = G / (R + G + B)<br>RCC = R / (R + G + B)<br>BCC = B / (R + G + B)<br>ExG = 2·GCC − RCC − BCC<br>GRVI = (G − R) / (G + R)<br>Camera NDVI = (NIR − R) / (NIR + R)</div>
+          <p>NDVI images with a colour bar are converted back to values by matching each pixel to the bar. Daily values are the mean, standard deviation, 50th, 75th and 90th percentile of that day’s images, as in PhenoCam one-day files.</p>
+          <h3>5. Seasons and outliers</h3>
+          <p>Outliers are removed with a moving median ± 3 MAD (default) or a moving IQR rule. Seasons are split at low points of the smoothed series, so two crops a year and a November–April season each stay whole. Calendar years or a custom start date are also available.</p>
+          <h3>6. Fit and phenophases</h3>
+          <p>Each model is fitted to each season and ranked by AICc. Optional Savitzky–Golay smoothing (15 days, order 2) can be applied before fitting. Uncertainty of SOS, peak and EOS comes from 50 bootstrap runs on the residuals.</p>
         </section>
 
         <section id="aoi">
-          <h2>Areas of interest and the reference panel</h2>
-          <p><b>Drawn areas</b> are polygons stored in frame-relative coordinates, so they fit every image size from a camera. The same area is applied to all frames.</p>
-          <p><b>Painted areas</b> follow the PhenoAI idea of segmenting vegetation first and then clustering it. You brush a few strokes on a reference frame for three classes: the target vegetation, other vegetation (weeds, a second tree species, understorey) and background (soil, sky, water, the mast). A small neural network labels every pixel from its colour, hue and texture at two scales, all measured relative to the frame so that a cloudy day does not change the answer; position in the frame is deliberately left out, so species are told apart by how they look, not where they stand. The labelling runs on up to sixty green-season frames, and only pixels that are target in at least 70% of them are kept (adjustable). K-means then splits the stable area into zones if you ask for more than one. This keeps mixed pixels, a growing neighbour and weeds out of the signal.</p>
-          <p><b>Camera shifts.</b> Frames are registered against the reference by normalised cross-correlation of edge maps. A shift is accepted only when it clearly beats “no movement”, a running median removes one-frame blips, and the record is split into stable views. Areas then move with the camera.</p>
-          <p><b>Reference-panel calibration.</b> When a white panel is marked, each channel inside the area is divided by the same channel on the panel in that frame before indices are computed. Changes in light from clouds, haze and sun angle cancel out to first order. Frames where the panel itself is clipped are skipped. With IR frames the same panel gives a calibrated camera NDVI.</p>
+          <h2>Area of interest</h2>
+          <h3>Draw</h3>
+          <p>A polygon or rectangle, stored relative to image size. The same area is used for every image.</p>
+          <h3>Classify</h3>
+          <p>You paint examples of three classes on one image: target species, other vegetation, background. A small neural network (one hidden layer, 16 units) learns them from colour, hue and texture at 3×3 and 7×7 pixels. All features are relative to the image, so light changes have less effect. Pixel position is not used, so species are separated by appearance.</p>
+          <p>The network then labels up to 60 images from the green part of the season. Pixels labelled target in at least 70% of them are kept. k-means splits the kept pixels into zones if you ask for more than one. This removes mixed pixels at the edges of the target.</p>
+          <h3>Auto-detect</h3>
+          <p>Excess green (2G − R − B) with an Otsu threshold, then k-means zones. Uses one image only.</p>
+          <h3>Camera shift</h3>
+          <p>Each image is aligned to the reference image by cross-correlation of edge maps. A shift counts only if it is clearly better than no shift. A 5-image moving median removes single-image errors. Areas then move with the camera.</p>
+          <h3>White panel calibration</h3>
+          <p>Mark the white reference panel. Each colour channel in the area is divided by the same channel on the panel before indices are calculated. Images where the panel is overexposed are skipped.</p>
           <div class="formula">GCC<sub>cal</sub> = (G/G<sub>p</sub>) / (R/R<sub>p</sub> + G/G<sub>p</sub> + B/B<sub>p</sub>)</div>
         </section>
 
         <section id="models">
           <h2>Curve models</h2>
           <div class="tbl-scroll"><table class="tbl-doc">
-            <thead><tr><th>Model</th><th>Form</th><th>Use it for</th></tr></thead>
+            <thead><tr><th>Model</th><th>Equation</th><th>Use for</th></tr></thead>
             <tbody>
-              <tr><td>Double logistic (Beck et al. 2006)</td><td><code>m + (M−m)·(σ(k₁(t−S)) + σ(−k₂(t−A)) − 1)</code></td><td>One rise and one fall per season; most crops and deciduous canopies.</td></tr>
-              <tr><td>Double logistic with greendown (Elmore et al. 2012)</td><td><code>m₁ + (m₂ − m₇t)·(σ((t−m₃)/m₄) − σ((t−m₅)/m₆))</code></td><td>Canopies that fade slowly through summer before senescence.</td></tr>
-              <tr><td>Piecewise logistic (Zhang et al. 2003)</td><td>separate logistic curves before and after the peak</td><td>Asymmetric seasons; the basis of curvature-change dates.</td></tr>
-              <tr><td>Asymmetric Gaussian (Jönsson &amp; Eklundh 2002)</td><td><code>b + a·exp(−(|t−c|/w)^p)</code>, own w and p per side</td><td>TIMESAT-style fits; short, peaked seasons.</td></tr>
-              <tr><td>Single logistic</td><td><code>b + a·σ(k(t−c))</code></td><td>A record that holds only green-up or only senescence, such as evergreen or alpine sites with a short window.</td></tr>
-              <tr><td>Penalised spline, GAM (Eilers &amp; Marx 1996)</td><td>cubic B-splines with a second-order difference penalty, smoothing chosen by GCV</td><td>No fixed shape: multiple flushes, regrowth after cutting.</td></tr>
-              <tr><td>Savitzky–Golay (Chen et al. 2004)</td><td>moving quadratic on a daily grid</td><td>A quick smoother to compare against.</td></tr>
+              <tr><td>Double logistic (Beck et al. 2006)</td><td><code>m + (M−m)·(σ(k₁(t−S)) + σ(−k₂(t−A)) − 1)</code></td><td>One rise and one fall per season</td></tr>
+              <tr><td>Double logistic with greendown (Elmore et al. 2012)</td><td><code>m₁ + (m₂ − m₇t)·(σ((t−m₃)/m₄) − σ((t−m₅)/m₆))</code></td><td>Slow decline during summer</td></tr>
+              <tr><td>Piecewise logistic (Zhang et al. 2003)</td><td>separate logistic before and after the peak</td><td>Asymmetric seasons</td></tr>
+              <tr><td>Asymmetric Gaussian (Jönsson &amp; Eklundh 2002)</td><td><code>b + a·exp(−(|t−c|/w)^p)</code>, own w and p per side</td><td>Short, peaked seasons</td></tr>
+              <tr><td>Single logistic</td><td><code>b + a·σ(k(t−c))</code></td><td>Records with only green-up or only senescence</td></tr>
+              <tr><td>Penalised spline, GAM (Eilers &amp; Marx 1996)</td><td>cubic B-splines, smoothing by GCV</td><td>Several peaks, regrowth after cutting</td></tr>
+              <tr><td>Savitzky–Golay (Chen et al. 2004)</td><td>moving quadratic on a daily grid</td><td>Quick comparison</td></tr>
             </tbody></table></div>
-          <p>Parametric models are fitted by bounded Levenberg–Marquardt least squares with starting values taken from a LOESS pass over the season. In the Fit step any parameter of a logistic or Gaussian model can be moved by hand, and the fit can be restarted from there.</p>
+          <p>Parametric models are fitted by bounded Levenberg–Marquardt least squares. Standard errors come from s²(JᵀJ)⁻¹ at the solution, and 95% intervals from the t distribution. In the Fit step you can move each parameter with a slider and refit from that point.</p>
         </section>
 
         <section id="phases">
           <h2>Phenophases</h2>
-          <ul>
-            <li><b>Amplitude thresholds.</b> The dates where the curve crosses 10, 25, 50, 75 and 90% of the amplitude, measured from separate spring and autumn baselines. SOS and EOS use the threshold you choose (50% by default).</li>
-            <li><b>Steepest change.</b> The dates of the largest daily rise and fall.</li>
-            <li><b>Curvature change (Zhang et al. 2003).</b> Green-up onset and maturity at the local maxima of the rate of change of curvature on the rising limb; senescence onset and dormancy at its local minima on the falling limb.</li>
-            <li><b>Also reported.</b> Peak date and value, amplitude, length of season, fastest rise and fall per day, integrated greenness between SOS and EOS, and growing degree days to SOS and peak when weather is loaded.</li>
-          </ul>
+          <div class="tbl-scroll"><table class="tbl-doc">
+            <thead><tr><th>Output</th><th>Definition</th></tr></thead>
+            <tbody>
+              <tr><td>SOS, EOS</td><td>Date the curve crosses the chosen share of amplitude (default 50%), with separate spring and autumn baselines</td></tr>
+              <tr><td>10, 25, 50, 75, 90%</td><td>Same rule at fixed levels, rising and falling</td></tr>
+              <tr><td>Max green-up / senescence rate</td><td>Date of the largest daily rise and fall</td></tr>
+              <tr><td>Green-up, maturity, senescence, dormancy</td><td>Extremes of the rate of change of curvature (Zhang et al. 2003)</td></tr>
+              <tr><td>Peak</td><td>Date and value of the curve maximum</td></tr>
+              <tr><td>Length of season</td><td>EOS − SOS in days</td></tr>
+              <tr><td>Area under curve</td><td>Integral above the spring baseline from SOS to EOS</td></tr>
+              <tr><td>GDD at SOS and peak</td><td>Growing degree days from season start, when weather is added</td></tr>
+            </tbody></table></div>
         </section>
 
         <section id="data">
           <h2>Data sources</h2>
-          <ul>
-            <li><b>PhenoCam Network.</b> Camera metadata and published regions of interest, with one-day GCC summaries of a featured set mirrored weekly. Cite the network and the site PIs when you use these data.</li>
-            <li><b>AmeriFlux.</b> Site list and positions from the AmeriFlux API. Flux data are downloaded from AmeriFlux under its data policy and read in the browser.</li>
-            <li><b>MODIS.</b> MOD13Q1 NDVI and EVI, MOD17A2HGF GPP and MCD15A2H LAI at the camera position, from the ORNL DAAC MODIS web service.</li>
-            <li><b>Weather.</b> Daily ERA5 and ERA5-Land reanalysis through the Open-Meteo historical weather API (CC BY 4.0).</li>
-            <li><b>Basemaps.</b> OpenFreeMap with OpenStreetMap data, and Sentinel-2 cloudless 2020 by EOX (contains modified Copernicus Sentinel data).</li>
-            <li><b>Tower stations.</b> Frames from the KVK Dhanauri, Sitlakhet, Simoncouche and IIT Roorkee cameras, served from cloud storage. Images are for research and teaching; ask before commercial use.</li>
-          </ul>
+          <div class="tbl-scroll"><table class="tbl-doc">
+            <thead><tr><th>Source</th><th>Used for</th><th>Access</th></tr></thead>
+            <tbody>
+              <tr><td>PhenoCam Network</td><td>Site list, regions of interest, one-day GCC for 55 sites</td><td>API, copy updated weekly</td></tr>
+              <tr><td>AmeriFlux</td><td>Flux tower locations; your BASE or FLUXNET files</td><td>API; data download needs a free account</td></tr>
+              <tr><td>MODIS (ORNL DAAC)</td><td>MOD13Q1 NDVI and EVI, MOD17A2HGF GPP, MCD15A2H LAI</td><td>Web service</td></tr>
+              <tr><td>ERA5 (Open-Meteo)</td><td>Daily weather, degree days</td><td>API, CC BY 4.0</td></tr>
+              <tr><td>Basemaps</td><td>OpenFreeMap / OpenStreetMap, Sentinel-2 cloudless 2020 by EOX</td><td>Tiles</td></tr>
+              <tr><td>Tower stations</td><td>KVK Dhanauri, Sitlakhet, Simoncouche, IIT Roorkee images</td><td>Cloud storage. Research and teaching use; ask before commercial use.</td></tr>
+            </tbody></table></div>
         </section>
 
         <section id="privacy">
           <h2>Privacy</h2>
-          <p>Images you open in the Studio are decoded in your browser and never uploaded. The Studio only contacts outside services when you ask for context data, and then it sends the site’s latitude and longitude. Forms on this site send what you type in them to the project inbox. There are no analytics or advertising trackers.</p>
+          <p>Your images are processed in the browser and are not uploaded. When you add weather or MODIS data, the site latitude and longitude are sent to that service. Forms send what you type to the project email. There is no tracking.</p>
         </section>
 
         <section id="cite">
-          <h2>How to cite</h2>
-          <p>If PhenoAI helps your work, please cite the paper:</p>
+          <h2>Citation</h2>
           <div class="cite"><pre id="bib">@article{kumar2025phenoai,
   title   = {PhenoAI: A deep learning Python framework to process close-range time-lapse PhenoCam data},
   author  = {Kumar, Akash and Khare, Siddhartha and Rossi, Sergio},
@@ -100,12 +127,12 @@
   year    = {2025},
   doi     = {10.1016/j.ecoinf.2025.103134}
 }</pre><button class="btn sm ghost" type="button" id="copy-bib">Copy BibTeX</button></div>
-          <p>The Python package is on <a class="link" href="https://github.com/ItsAkashPandey/phenoAI-package" rel="noopener">GitHub</a> and on PyPI as <code>phenoai-package</code>. It runs the deep-learning segmentation step on large archives.</p>
+          <p>Python package: <a class="link" href="https://github.com/ItsAkashPandey/phenoAI-package" rel="noopener">GitHub</a>, PyPI <code>phenoai-package</code>. Use it for deep-learning segmentation of large archives.</p>
         </section>
 
         <section id="contact">
-          <h2>Contact and feedback</h2>
-          <p>Questions about the method, a collaboration, a data request or a bug: write here and it reaches the maintainers. Bugs can also go straight to <a class="link" href="https://github.com/ItsAkashPandey/PhenoAI-2.0/issues" rel="noopener">GitHub issues</a>.</p>
+          <h2>Contact</h2>
+          <p>Questions, collaboration, data requests or bugs. Bugs can also go to <a class="link" href="https://github.com/ItsAkashPandey/PhenoAI-2.0/issues" rel="noopener">GitHub issues</a>.</p>
           <form class="form" id="contact-form" novalidate>
             <fieldset>
               <legend class="sr">Message</legend>
@@ -113,7 +140,7 @@
                 <label class="field"><span>Name</span><input class="input" name="name" autocomplete="name" required><small class="error"></small></label>
                 <label class="field"><span>Email</span><input class="input" name="email" type="email" autocomplete="email" required><small class="error"></small></label>
               </div>
-              <label class="field"><span>Topic</span><select class="select" name="topic"><option>A question about the method</option><option>Collaboration</option><option>Data request</option><option>Something is broken</option><option>Feedback</option></select></label>
+              <label class="field"><span>Topic</span><select class="select" name="topic"><option>Question</option><option>Collaboration</option><option>Data request</option><option>Bug</option><option>Feedback</option></select></label>
               <label class="field"><span>Message</span><textarea class="textarea" name="message" required></textarea><small class="error"></small></label>
               <div class="form-foot"><button class="btn accent" type="submit" id="contact-send">Send message</button><p class="small muted" id="contact-status" role="status"></p></div>
             </fieldset>

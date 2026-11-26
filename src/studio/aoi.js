@@ -1,7 +1,7 @@
 // Step 3 — AOI: draw areas, or paint examples and let a pixel classifier find the
 // stable target vegetation; mark the white reference panel; follow camera shifts.
 
-import { S, emit, on, ask, keptItems, fmt, setStep, PALETTE } from './state.js';
+import { S, emit, on, ask, keptItems, fmt, PALETTE, panelHTML, bindNav } from './state.js';
 import { decodeMask } from '../engine/pixels.js';
 import { viewSegments, smoothShifts, CLASS_NAMES } from '../engine/vision.js';
 import { TimeChart } from '../charts/timechart.js';
@@ -280,7 +280,6 @@ async function checkShifts() {
   if (fr.length < 6) return;
   const ref = S.items.find((i) => i.id === S.refId);
   if (!ref) return;
-  ui?.setStatus?.('Checking the camera view frame by frame…');
   try {
     const res = await ask('register', { refId: S.refId, ids: fr.map((i) => i.id) });
     const t = new Map(fr.map((i) => [i.id, i.time]));
@@ -339,50 +338,53 @@ function renderPanel() {
   const shiftMax = S.shifts ? Math.max(...S.shifts.map((s) => Math.hypot(s.dx, s.dy))) : 0;
   const moved = S.views.length > 1;
   const pr = panelRoi();
-  p.innerHTML = `<div class="panel-inner">
-    <div><h2>Area of interest</h2><p class="intro">Draw the area to follow, or paint a few examples and let the classifier find the pixels that stay your target all season.</p></div>
-    <div class="seg seg-fill" role="group" aria-label="AOI mode" id="mode">
+  const twoClasses = new Set(strokes.map((s) => s.cls)).size >= 2;
+  const stab = Math.round((ui.stability ?? 0.7) * 100);
+  p.innerHTML = panelHTML({ step: 2, title: 'Area of interest', nextDisabled: !vegRois().length, body: `
+    <div class="seg seg-fill" role="group" aria-label="Method" id="mode">
       <button type="button" aria-pressed="${mode === 'draw'}" data-m="draw">Draw</button>
-      <button type="button" aria-pressed="${mode === 'paint'}" data-m="paint">Paint</button>
-      <button type="button" aria-pressed="${mode === 'panel'}" data-m="panel">Panel</button>
+      <button type="button" aria-pressed="${mode === 'paint'}" data-m="paint">Classify</button>
+      <button type="button" aria-pressed="${mode === 'panel'}" data-m="panel">White panel</button>
     </div>
     ${mode === 'draw' ? `
-      <div class="group"><div class="seg" id="tool"><button type="button" aria-pressed="${tool === 'polygon'}" data-t="polygon">Polygon</button><button type="button" aria-pressed="${tool === 'rect'}" data-t="rect">Rectangle</button></div>
-      <p class="hint">${tool === 'polygon' ? 'Click to add corners. Click the first corner, double-click or press Enter to close. Esc cancels.' : 'Drag a box.'} Drag a corner to adjust.</p></div>
-      <div class="group"><span class="label">Quick start</span>
-        <div class="row2"><button class="btn sm ghost" id="auto">Detect vegetation</button>
-        <select class="select" id="auto-k" aria-label="Zones">${[1, 2, 3, 4].map((k) => `<option value="${k}" ${k === 3 ? 'selected' : ''}>${k} zone${k > 1 ? 's' : ''}</option>`).join('')}</select></div>
-        <p class="hint">Excess-green threshold plus k-means zones on the reference frame.</p></div>` : ''}
+      <div class="group"><div class="seg seg-fill" id="tool"><button type="button" aria-pressed="${tool === 'polygon'}" data-t="polygon">Polygon</button><button type="button" aria-pressed="${tool === 'rect'}" data-t="rect">Rectangle</button></div>
+      <p class="hint">${tool === 'polygon' ? 'Click to add points. Double-click or Enter to finish. Esc cancels.' : 'Drag a box.'} Drag a point to move it.</p></div>
+      <div class="group"><span class="label">Auto-detect</span>
+        <div class="row2"><select class="select" id="auto-k" aria-label="Number of zones">${[1, 2, 3, 4].map((k) => `<option value="${k}" ${k === 3 ? 'selected' : ''}>${k} zone${k > 1 ? 's' : ''}</option>`).join('')}</select>
+        <button class="btn sm ghost" id="auto">Detect vegetation</button></div>
+        <p class="hint">Green pixels (ExG + Otsu), split by k-means.</p></div>` : ''}
     ${mode === 'paint' ? `
-      <div class="group"><span class="label">Brush</span>
-        <div class="seg" id="cls">${CLASS_NAMES.map((n, i) => `<button type="button" aria-pressed="${brushClass === i}" data-c="${i}"><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${CLASS_COLORS[i]};margin-right:6px"></span>${n.split(' ')[0]}</button>`).join('')}</div>
-        <label class="field"><span class="label">Size <span class="val">${Math.round(brush * 200)}</span></span><input class="range" type="range" id="brush" min="0.006" max="0.06" step="0.002" value="${brush}"></label>
-        <p class="hint">Paint the species you study as <b>Target</b> (e.g. wheat, oak), weeds or other trees as <b>Other</b>, and soil, sky, water or the mast as <b>Background</b>. Paint several crowns or patches of each, spread across the frame: the model learns colour and texture, not position.</p>
-        <p class="small mono muted">${strokes.length} stroke${strokes.length === 1 ? '' : 's'} ${strokes.length ? '· <button class="link" id="clear-strokes" style="border:0;background:none;cursor:pointer;padding:0">clear</button>' : ''}</p></div>
-      <div class="group"><label class="field"><span class="label">Keep pixels that are target in at least <span class="val">${Math.round((ui.stability ?? 0.7) * 100)}%</span> of frames</span><input class="range" type="range" id="stab" min="0.5" max="1" step="0.05" value="${ui.stability ?? 0.7}"></label>
-        <label class="field"><span>Split into zones</span><select class="select" id="zones">${[1, 2, 3, 4].map((k) => `<option ${k === (ui.zones ?? 1) ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
-        <button class="btn accent" id="train" ${new Set(strokes.map((s) => s.cls)).size < 2 ? 'disabled' : ''}>Train and find stable pixels</button>
-        ${trained ? `<div class="note good">${Math.round(trained.stableShare * 100)}% of the frame is target in ≥${Math.round((ui.stability ?? 0.7) * 100)}% of ${trained.frames} frames.</div>
-          <div class="seg" id="layer"><button type="button" aria-pressed="${!ui.showStable}" data-l="0">Classes</button><button type="button" aria-pressed="${!!ui.showStable}" data-l="1">Stability</button></div>
-          ${trained.zones.map((z, i) => `<button class="btn sm ghost" data-zone="${i}">Add ${trained.zones.length > 1 ? `zone ${i + 1}` : 'stable area'} as AOI · ${Math.round(z.share * 100)}%</button>`).join('')}` : ''}</div>` : ''}
+      <div class="group"><span class="label">1. Paint examples</span>
+        <div class="seg seg-fill" id="cls">${CLASS_NAMES.map((n, i) => `<button type="button" aria-pressed="${brushClass === i}" data-c="${i}"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${CLASS_COLORS[i]};margin-right:6px"></span>${n.split(' ')[0]}</button>`).join('')}</div>
+        <label class="field"><span class="label">Brush size <span class="val">${Math.round(brush * 200)}</span></span><input class="range" type="range" id="brush" min="0.006" max="0.06" step="0.002" value="${brush}"></label>
+        <p class="hint">Target: your species. Other: weeds, other trees. Background: soil, sky, water, mast. Paint several patches of each.</p>
+        <p class="small mono muted">${strokes.length} stroke${strokes.length === 1 ? '' : 's'} ${strokes.length ? '· <button class="link" id="clear-strokes" style="border:0;background:none;cursor:pointer;padding:0">Clear</button>' : ''}</p></div>
+      <div class="group"><span class="label">2. Train</span>
+        <label class="field"><span>Keep pixels that are target in ≥ <span class="val">${stab}%</span> of images</span><input class="range" type="range" id="stab" min="0.5" max="1" step="0.05" value="${ui.stability ?? 0.7}"></label>
+        <label class="field"><span>Zones (k-means)</span><select class="select" id="zones">${[1, 2, 3, 4].map((k) => `<option ${k === (ui.zones ?? 1) ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+        <button class="btn accent" id="train" ${twoClasses ? '' : 'disabled'}>Train classifier</button>
+        ${twoClasses ? '' : '<p class="hint">Paint at least two classes.</p>'}</div>
+      ${trained ? `<div class="group"><span class="label">3. Add result</span>
+        <p class="note good">Stable target: ${Math.round(trained.stableShare * 100)}% of the image (${trained.frames} images checked).</p>
+        <div class="seg seg-fill" id="layer"><button type="button" aria-pressed="${!ui.showStable}" data-l="0">Classes</button><button type="button" aria-pressed="${!!ui.showStable}" data-l="1">Stability</button></div>
+        ${trained.zones.map((z, i) => `<button class="btn sm ghost" data-zone="${i}">Add ${trained.zones.length > 1 ? `zone ${i + 1}` : 'area'} · ${Math.round(z.share * 100)}%</button>`).join('')}</div>` : ''}` : ''}
     ${mode === 'panel' ? `
-      <div class="group"><p class="hint">Drag a box over the white part of the reference panel. Its colour in every frame is used to divide out changes in light — clouds, sun angle, haze — before the indices are computed.</p>
-      ${pr ? `<p class="note good">Panel marked.</p>` : '<p class="note">No panel marked yet.</p>'}
-      <label class="check"><input type="checkbox" id="calib" ${S.calibrate ? 'checked' : ''}><span>Add panel-calibrated indices to the results</span></label></div>` : ''}
+      <div class="group"><p class="hint">Drag a box over the white part of the reference panel. Each image is divided by the panel colour to remove changes in light.</p>
+      ${pr ? '<p class="note good">Panel marked.</p>' : '<p class="note">No panel marked.</p>'}
+      <label class="check"><input type="checkbox" id="calib" ${S.calibrate ? 'checked' : ''}><span>Calculate panel-calibrated indices</span></label></div>` : ''}
     <hr>
     <div class="group"><span class="label">Areas</span>
-      <div class="roi-list">${S.rois.length ? S.rois.map((r, i) => `<div class="roi-item"><span class="sw" style="background:${r.kind === 'panel' ? '#fff;border:1px solid var(--line-2)' : r.color || PALETTE[i % PALETTE.length]}"></span><input value="${esc(r.name)}" data-rename="${r.id}" aria-label="Area name"><small>${r.kind === 'panel' ? 'panel' : r.polygon ? 'drawn' : 'mask'}</small><button class="icon-btn" data-del="${r.id}" aria-label="Remove ${esc(r.name)}">${ICONS.close}</button></div>`).join('') : '<p class="hint">None yet.</p>'}</div></div>
-    <hr>
-    <div class="group"><span class="label">Frame <span class="val">${fr.length ? `${fmt.date(cur?.time)}` : ''}</span></span>
-      <input class="range" type="range" id="frame" min="0" max="${Math.max(0, fr.length - 1)}" value="${Math.min(frameIdx ?? 0, fr.length - 1)}" aria-label="Frame">
-      <div class="row2"><button class="btn sm ghost" id="set-ref" ${cur?.id === S.refId ? 'disabled' : ''}>Use as reference</button><span class="hint" style="align-self:center">${cur?.id === S.refId ? 'This is the reference.' : ''}</span></div></div>
-    <div class="group"><span class="label">Camera view</span>
-      ${S.shifts ? (moved ? `<p class="note warn">The view moved ${S.views.length - 1} time${S.views.length > 2 ? 's' : ''} (up to ${(shiftMax / (cur?.w || 160) * 100).toFixed(1)}% of the frame width).</p>` : '<p class="note good">The camera held still across the record.</p>')
-        : '<p class="hint">Not checked yet.</p>'}
-      <label class="check"><input type="checkbox" id="follow" ${S.follow ? 'checked' : ''}><span>Move the areas with the camera when it shifts</span></label>
-      <button class="btn sm ghost" id="recheck">${S.shifts ? 'Check again' : 'Check for view shifts'}</button></div>
-  </div>
-  <div class="panel-foot"><button class="btn accent" id="next" ${vegRois().length ? '' : 'disabled'}>Extract values</button></div>`;
+      <div class="roi-list">${S.rois.length ? S.rois.map((r, i) => `<div class="roi-item"><span class="sw" style="background:${r.kind === 'panel' ? '#fff;border:1px solid var(--line-2)' : r.color || PALETTE[i % PALETTE.length]}"></span><input value="${esc(r.name)}" data-rename="${r.id}" aria-label="Area name"><small>${r.kind === 'panel' ? 'panel' : r.polygon ? 'drawn' : 'mask'}</small><button class="icon-btn" data-del="${r.id}" aria-label="Remove ${esc(r.name)}">${ICONS.close}</button></div>`).join('') : '<p class="hint">No areas yet.</p>'}</div></div>
+    <details class="more"><summary>Reference image and camera shift</summary><div>
+      <div class="group"><span class="label">Image <span class="val">${fr.length ? fmt.date(cur?.time) : ''}</span></span>
+        <input class="range" type="range" id="frame" min="0" max="${Math.max(0, fr.length - 1)}" value="${Math.min(frameIdx ?? 0, fr.length - 1)}" aria-label="Image">
+        <button class="btn sm ghost" id="set-ref" ${cur?.id === S.refId ? 'disabled' : ''}>${cur?.id === S.refId ? 'Current reference' : 'Set as reference'}</button></div>
+      <div class="group"><span class="label">Camera shift</span>
+        ${S.shifts ? (moved ? `<p class="note warn">View moved ${S.views.length - 1} time${S.views.length > 2 ? 's' : ''}, up to ${(shiftMax / (cur?.w || 160) * 100).toFixed(1)}% of the width.</p>` : '<p class="note good">No camera movement found.</p>') : '<p class="hint">Not checked.</p>'}
+        <label class="check"><input type="checkbox" id="follow" ${S.follow ? 'checked' : ''}><span>Move areas with the camera</span></label>
+        <button class="btn sm ghost" id="recheck">${S.shifts ? 'Check again' : 'Check camera shift'}</button></div>
+    </div></details>` });
+  if (S.shifts && moved) p.querySelector('details.more').open = true;
 
   p.querySelector('#mode').onclick = (e) => { const b = e.target.closest('button'); if (b) { mode = b.dataset.m; draft = null; ui.viewer.className = `viewer ${mode}`; renderPanel(); draw(); } };
   p.querySelector('#tool')?.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { tool = b.dataset.t; draft = null; renderPanel(); } });
@@ -397,7 +399,7 @@ function renderPanel() {
     const z = trained.zones[+b.dataset.zone];
     const n = vegRois().length;
     addRoi({ id: nextId(), name: trained.zones.length > 1 ? `Target zone ${+b.dataset.zone + 1}` : 'Target (stable)', kind: 'vegetation', mask: { rle: z.rle, w: trained.w, h: trained.h }, color: PALETTE[n % PALETTE.length] });
-    toast('Added as an area');
+    toast('Area added');
     renderPanel(); draw();
   }));
   p.querySelector('#auto')?.addEventListener('click', async () => {
@@ -433,7 +435,7 @@ function renderPanel() {
   p.querySelector('#set-ref').addEventListener('click', () => { S.refId = currentFrame().id; S.shifts = null; S.views = []; trained = null; checkShifts(); });
   p.querySelector('#follow').addEventListener('change', (e) => { S.follow = e.target.checked; S.dirty.measure = true; draw(); });
   p.querySelector('#recheck').addEventListener('click', checkShifts);
-  p.querySelector('#next').onclick = () => setStep(3);
+  bindNav(p, 2);
 }
 
 function renderShiftChart() {
@@ -442,7 +444,7 @@ function renderShiftChart() {
   if (!S.shifts) { host.hidden = true; return; }
   host.hidden = false;
   const w = currentFrame()?.w || 160;
-  const ch = new TimeChart(host.querySelector('#shift-chart'), { height: 170, yLabel: 'Shift, % of frame width', yFormat: (v) => v.toFixed(1) });
+  const ch = new TimeChart(host.querySelector('#shift-chart'), { height: 170, yLabel: 'Shift, % of image width', yFormat: (v) => v.toFixed(1) });
   ch.update({ series: [
     { id: 'dx', label: 'Horizontal', kind: 'line', points: S.shifts.map((s) => ({ t: s.time, v: (s.dx / w) * 100 })), color: '#116b3d', width: 1.6, primary: true },
     { id: 'dy', label: 'Vertical', kind: 'line', points: S.shifts.map((s) => ({ t: s.time, v: (s.dy / w) * 100 })), color: '#c0701f', width: 1.6 },
@@ -465,8 +467,8 @@ export default {
     st.classList.add('dark');
     st.innerHTML = `<div class="stage-inner">
       <div class="viewer ${mode}" id="viewer"><img id="ref-img" alt="Reference frame" src="${cur ? thumbUrl(cur) : ''}"><canvas id="ov" aria-label="Area editor"></canvas></div>
-      <div class="legend" style="color:var(--night-ink-2)">${mode === 'paint' ? CLASS_NAMES.map((n, i) => `<span><i style="background:${CLASS_COLORS[i]}"></i>${n}</span>`).join('') : '<span>Areas are stored relative to the frame, so they fit every image size from this camera.</span>'}</div>
-      <div class="card" id="shift-card" hidden style="background:var(--surface);color:var(--ink)"><div class="card-head"><h3>Camera view against the reference</h3><span class="small muted">0 = no movement</span></div><div id="shift-chart"></div></div>
+      <div class="legend" style="color:var(--night-ink-2)">${mode === 'paint' ? CLASS_NAMES.map((n, i) => `<span><i style="background:${CLASS_COLORS[i]}"></i>${n}</span>`).join('') : '<span>Areas scale to every image size from this camera.</span>'}</div>
+      <div class="card" id="shift-card" hidden style="background:var(--surface);color:var(--ink)"><div class="card-head"><h3>Camera shift</h3><span class="small muted">0 = no movement</span></div><div id="shift-chart"></div></div>
     </div>`;
     ui = { panel: p, stage: st, viewer: st.querySelector('#viewer'), img: st.querySelector('#ref-img'), canvas: st.querySelector('#ov'), stability: ui?.stability, zones: ui?.zones };
     ui.img.addEventListener('load', draw);

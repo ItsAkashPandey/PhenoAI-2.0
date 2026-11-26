@@ -1,6 +1,6 @@
 // Step 1 — files: load images or a series, read the naming scheme, pick the camera.
 
-import { S, emit, on, imageWorker, activeItems, fmt, setStep } from './state.js';
+import { S, emit, on, imageWorker, activeItems, fmt, setStep, panelHTML, bindNav } from './state.js';
 import { parseName, summarise, TYPES } from '../engine/nomenclature.js';
 import { parseTable, dailyColumn } from '../engine/parsers.js';
 import { stations, stationSeries, phenocamSeries, phenocamCameras } from '../connectors/sources.js';
@@ -42,7 +42,7 @@ on('items', (m) => {
     const bar = document.querySelector('#load-bar i');
     if (bar) bar.style.width = `${(m.done / m.total) * 100}%`;
     const txt = document.querySelector('#load-txt');
-    if (txt) txt.textContent = `${m.done.toLocaleString('en')} of ${m.total.toLocaleString('en')} images read`;
+    if (txt) txt.textContent = `${m.done.toLocaleString('en')} / ${m.total.toLocaleString('en')}`;
     if (m.done === m.total) {
       loading.resolve();
       loading = null;
@@ -60,7 +60,7 @@ function addImages(list) {
     const meta = parseName(name, f.path || f.file?.webkitRelativePath || '');
     S.items.push({ id: `i${n++}`, name, path: f.path || f.file?.webkitRelativePath || name, file: f.file, url: f.url, ...meta, timeSource: meta.time != null ? 'file name' : null, flags: [], excluded: false });
   }
-  if (!S.items.length) throw new Error('No JPEG, PNG or WebP images found. Other formats (TIFF, RAW) need converting first.');
+  if (!S.items.length) throw new Error('No JPEG, PNG or WebP images found. Convert TIFF or RAW first.');
   const cams = summarise(S.items);
   S.camera = cams[0].camera;
   return new Promise((resolve) => {
@@ -71,7 +71,7 @@ function addImages(list) {
     S.items = S.items.filter((i) => !i.error);
     pickReference();
     emit('rerender');
-    toast(`${S.items.length.toLocaleString('en')} images ready`);
+    toast(`${S.items.length.toLocaleString('en')} images loaded`);
   });
 }
 
@@ -218,23 +218,20 @@ async function handleFiles(entries) {
   const tables = entries.filter((e) => /\.(csv|dat|txt|tsv)$/i.test(e.file.name));
   if (imgs.length) return addImages(imgs);
   if (tables.length) return loadTableFile(tables[0].file);
-  throw new Error('Drop phenocam images (JPEG/PNG) or a time-series file (CSV, TOA5 .dat).');
+  throw new Error('Use JPEG/PNG images or a CSV / .dat file.');
 }
 
 function panelEmpty(p) {
-  p.innerHTML = `<div class="panel-inner">
-    <div><h2>Start with data</h2><p class="intro">Images are read in this browser tab. Nothing is uploaded.</p></div>
+  p.innerHTML = panelHTML({ step: 0, title: 'Load data', hint: 'Files are read in this browser tab. Nothing is uploaded.', next: false, body: `
     <div class="sources">
-      <button class="source" data-act="folder"><span class="ic">${ICON.folder}</span><span><b>A folder of images</b><span>RGB, IR and NDVI frames from one or more cameras.</span></span></button>
-      <button class="source" data-act="archive"><span class="ic">${ICON.cloud}</span><span><b>Station archive</b><span>Stream full-size frames from the tower cameras’ cloud archive.</span></span></button>
+      <button class="source" data-act="folder"><span class="ic">${ICON.folder}</span><span><b>Image folder</b><span>JPEG or PNG. RGB, IR and NDVI sub-folders are read together.</span></span></button>
+      <button class="source" data-act="sample"><span class="ic">${ICON.sample}</span><span><b>Sample data</b><span>KVK Dhanauri, rice and wheat, 2025–26. 174 images.</span></span></button>
+      <button class="source" data-act="archive"><span class="ic">${ICON.cloud}</span><span><b>Tower archive</b><span>Images from the station cameras, by date range.</span></span></button>
       <div id="archive-form" hidden></div>
-      <button class="source" data-act="sample"><span class="ic">${ICON.sample}</span><span><b>Sample season</b><span>One year over a rice–wheat field: 174 midday frames.</span></span></button>
-      <button class="source" data-act="table"><span class="ic">${ICON.table}</span><span><b>A time-series file</b><span>PhenoCam CSV, a PhenoAI export, a logger .dat or any table with dates.</span></span></button>
-      <label class="source" for="station-pick"><span class="ic">${ICON.tower}</span><span><b>A network series</b><span>Featured tower stations and mirrored PhenoCam sites.</span>
-        <select class="select" id="station-pick" style="margin-top:8px"><option value="">Choose a site…</option></select></span></label>
-    </div>
-    <p class="hint">More PhenoCam sites are on the <a class="link" href="${asset('explore/')}">map</a>.</p>
-  </div>`;
+      <button class="source" data-act="table"><span class="ic">${ICON.table}</span><span><b>Time-series file</b><span>CSV, PhenoCam summary or logger .dat.</span></span></button>
+      <label class="source" for="station-pick"><span class="ic">${ICON.tower}</span><span><b>Network site</b><span>Daily GCC from a station or PhenoCam site.</span>
+        <select class="select" id="station-pick" style="margin-top:8px"><option value="">Choose a site</option></select></span></label>
+    </div>` });
   p.querySelector('[data-act=folder]').onclick = async () => {
     const files = await pickFiles({ folder: true });
     if (files.length) handle(() => handleFiles(files.map((file) => ({ file, path: file.webkitRelativePath }))));
@@ -271,7 +268,7 @@ async function archiveForm(host, preselect) {
   if (host.hidden || host.dataset.ready) return;
   host.dataset.ready = '1';
   host.className = 'card';
-  host.innerHTML = '<p class="hint">Reading the archive index…</p>';
+  host.innerHTML = '<p class="hint">Loading archive list…</p>';
   try {
     const idx = await archive();
     const list = await stations();
@@ -280,10 +277,10 @@ async function archiveForm(host, preselect) {
     host.innerHTML = `<div class="group">
       <label class="field"><span>Camera</span><select class="select" id="ar-cam">${idx.cameras.map((c) => `<option value="${c.id}">${esc(name(c))}</option>`).join('')}</select></label>
       <div class="row2"><label class="field"><span>From</span><input class="input mono" type="date" id="ar-from"></label><label class="field"><span>To</span><input class="input mono" type="date" id="ar-to"></label></div>
-      <div class="seg" id="ar-per"><button type="button" aria-pressed="true" data-v="noon">One per day, nearest noon</button><button type="button" aria-pressed="false" data-v="all">All in hours</button></div>
+      <div class="group"><span class="label">Images per day</span><div class="seg seg-fill" id="ar-per"><button type="button" aria-pressed="true" data-v="noon">1, nearest noon</button><button type="button" aria-pressed="false" data-v="all">All</button></div></div>
       <div class="legend" id="ar-types"></div>
       <p class="hint" id="ar-est"></p>
-      <button class="btn accent sm" id="ar-go">Stream frames</button></div>`;
+      <button class="btn accent sm" id="ar-go">Load images</button></div>`;
     const cam = host.querySelector('#ar-cam'), from = host.querySelector('#ar-from'), to = host.querySelector('#ar-to');
     let per = 'noon';
     const sync = (reset) => {
@@ -301,7 +298,7 @@ async function archiveForm(host, preselect) {
       const perFrame = c.bytes / total;
       const span = (Date.parse(day(c.last)) - Date.parse(day(c.first))) / 864e5 + 1;
       const frames = per === 'noon' ? days * types.length : Math.round(days * types.reduce((a, t) => a + c.counts[t] / span, 0) * ((S.hours[1] - S.hours[0]) / 10));
-      host.querySelector('#ar-est').textContent = `About ${Math.round(frames).toLocaleString('en')} frames, roughly ${Math.round((frames * perFrame) / 1e6).toLocaleString('en')} MB streamed into this tab. Nothing is saved to disk.`;
+      host.querySelector('#ar-est').textContent = `${Math.round(frames).toLocaleString('en')} images, about ${Math.round((frames * perFrame) / 1e6).toLocaleString('en')} MB to download.`;
     };
     if (preselect && idx.cameras.some((c) => c.id === preselect)) cam.value = preselect;
     S.pendingArchive = null;
@@ -311,12 +308,12 @@ async function archiveForm(host, preselect) {
     host.querySelector('#ar-per').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; per = b.dataset.v; host.querySelectorAll('#ar-per button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); sync(false); };
     host.querySelector('#ar-go').onclick = () => {
       const types = [...host.querySelectorAll('#ar-types input:checked')].map((i) => i.value);
-      if (!types.length) return toast('Pick at least one image type.', { error: true });
+      if (!types.length) return toast('Select at least one image type.', { error: true });
       handle(() => loadArchive({ camera: cam.value, from: from.value, to: to.value, perDay: per, types }));
     };
     sync(true);
   } catch (err) {
-    host.innerHTML = `<p class="note warn">The archive index could not be read: ${esc(err.message)}</p>`;
+    host.innerHTML = `<p class="note warn">Archive list not available: ${esc(err.message)}</p>`;
   }
 }
 
@@ -327,7 +324,7 @@ function siteFields() {
       <label class="field"><span>Latitude</span><input class="input mono" id="site-lat" inputmode="decimal" placeholder="29.93" value="${S.site.lat ?? ''}" /></label>
       <label class="field"><span>Longitude</span><input class="input mono" id="site-lon" inputmode="decimal" placeholder="77.97" value="${S.site.lon ?? ''}" /></label>
     </div>
-    <p class="hint">Used to fetch weather and satellite data later.</p></div>`;
+    <p class="hint">Needed for weather and satellite data.</p></div>`;
 }
 
 function bindSite(p) {
@@ -340,23 +337,20 @@ function panelImages(p) {
   const cams = summarise(S.items);
   const active = activeItems();
   const timed = active.filter((i) => i.time != null).length;
-  p.innerHTML = `<div class="panel-inner">
-    <div><h2>Files</h2><p class="intro">Camera, image type and capture time come from each file name, then EXIF when the name is silent.</p></div>
-    ${cams.length > 1 ? `<div class="group"><span class="label">Camera to analyse</span><div class="seg" id="cam-seg">${cams.map((c) => `<button type="button" aria-pressed="${c.camera === S.camera}" data-c="${esc(c.camera)}">${esc(c.camera)}</button>`).join('')}</div></div>` : ''}
+  p.innerHTML = panelHTML({ step: 0, title: 'Files', nextDisabled: !!loading, body: `
+    ${cams.length > 1 ? `<div class="group"><span class="label">Camera</span><div class="seg" id="cam-seg">${cams.map((c) => `<button type="button" aria-pressed="${c.camera === S.camera}" data-c="${esc(c.camera)}">${esc(c.camera)}</button>`).join('')}</div></div>` : ''}
     <div class="kpis">
       <div class="kpi"><span>Images</span><b>${fmt.int(active.length)}</b></div>
-      <div class="kpi"><span>With a time</span><b>${fmt.int(timed)}</b></div>
+      <div class="kpi"><span>With date</span><b>${fmt.int(timed)}</b></div>
     </div>
-    ${timed < active.length ? `<p class="note warn">${active.length - timed} images have no readable time and will be left out.</p>` : ''}
-    <div class="group"><span class="label">Hours of day to keep</span>
+    ${timed < active.length ? `<p class="note warn">${active.length - timed} images have no date in the name or EXIF. They are skipped.</p>` : ''}
+    <div class="group"><span class="label">Time of day</span>
       <div class="row2">
-        <label class="field"><span>From</span><input class="input mono" id="h0" type="number" min="0" max="23" step="0.5" value="${S.hours[0]}" /></label>
-        <label class="field"><span>To</span><input class="input mono" id="h1" type="number" min="1" max="24" step="0.5" value="${S.hours[1]}" /></label>
-      </div><p class="hint">Midday frames have the most stable light. 10:00–14:00 suits most sites.</p></div>
+        <label class="field"><span>From (h)</span><input class="input mono" id="h0" type="number" min="0" max="23" step="0.5" value="${S.hours[0]}" /></label>
+        <label class="field"><span>To (h)</span><input class="input mono" id="h1" type="number" min="1" max="24" step="0.5" value="${S.hours[1]}" /></label>
+      </div></div>
     ${siteFields()}
-    <button class="btn ghost sm" id="start-over" type="button">Load different data</button>
-  </div>
-  <div class="panel-foot"><button class="btn accent" id="next">Continue to cleaning</button></div>`;
+    <button class="btn ghost sm" id="start-over" type="button">Load other data</button>` });
   p.querySelector('#cam-seg')?.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -368,37 +362,34 @@ function panelImages(p) {
   p.querySelector('#h0').onchange = (e) => { S.hours[0] = +e.target.value; S.dirty.measure = true; };
   p.querySelector('#h1').onchange = (e) => { S.hours[1] = +e.target.value; S.dirty.measure = true; };
   p.querySelector('#start-over').onclick = () => { reset(); S.source = null; emit('rerender'); };
-  p.querySelector('#next').onclick = () => setStep(1);
+  bindNav(p, 0);
   bindSite(p);
 }
 
 function panelSeries(p) {
   const tbl = S.seriesTable;
-  p.innerHTML = `<div class="panel-inner">
-    <div><h2>Series</h2><p class="intro">${esc(S.series.label)}</p></div>
-    ${tbl ? `<div class="group"><span class="label">Detected format</span><p class="note">${esc(tbl.kind)}${tbl.station ? ` · station ${esc(tbl.station)}` : ''}</p>
-      <label class="field"><span>Column to analyse</span><select class="select" id="col">${tbl.columns.map((c) => `<option ${c === S.series.column ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>` : ''}
+  p.innerHTML = panelHTML({ step: 0, title: 'Time series', hint: esc(S.series.label), next: false, foot: '<button class="btn accent" type="button" id="to-fit">Next: Fit</button>', body: `
+    ${tbl ? `<div class="group"><span class="label">Format</span><p class="note">${esc(tbl.kind)}${tbl.station ? ` · ${esc(tbl.station)}` : ''}</p>
+      <label class="field"><span>Column</span><select class="select" id="col">${tbl.columns.map((c) => `<option ${c === S.series.column ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>` : ''}
     <div class="kpis"><div class="kpi"><span>Days</span><b>${fmt.int(S.series.points.length)}</b></div>
-      <div class="kpi"><span>Span</span><b style="font-size:15px">${fmt.short(S.series.points[0]?.t)} – ${fmt.date(S.series.points.at(-1)?.t)}</b></div></div>
+      <div class="kpi"><span>Period</span><b style="font-size:15px">${fmt.short(S.series.points[0]?.t)} – ${fmt.date(S.series.points.at(-1)?.t)}</b></div></div>
     ${siteFields()}
-    <button class="btn ghost sm" id="start-over" type="button">Load different data</button>
-  </div>
-  <div class="panel-foot"><button class="btn accent" id="next">Continue to curve fitting</button></div>`;
+    <button class="btn ghost sm" id="start-over" type="button">Load other data</button>` });
   p.querySelector('#col')?.addEventListener('change', (e) => {
     S.series = { ...S.series, column: e.target.value, label: `${tbl.name} · ${e.target.value}`, points: dailyColumn(tbl, e.target.value, 'mean') };
     S.analysis = null;
     emit('rerender');
   });
   p.querySelector('#start-over').onclick = () => { reset(); S.source = null; emit('rerender'); };
-  p.querySelector('#next').onclick = () => setStep(4);
+  p.querySelector('#to-fit').onclick = () => setStep(4);
   bindSite(p);
 }
 
 function stageEmpty(st) {
   st.innerHTML = `<div class="stage-inner"><div class="drop" id="drop">
-    <div><h2>Drop a phenocam folder here</h2>
-    <p>Sub-folders such as RGB, IR and NDVI are read together. A season of a few thousand frames takes about a minute.</p>
-    <div class="acts"><button class="btn accent" data-act="folder">${ICONS.upload} Choose a folder</button><button class="btn ghost" data-act="sample">Try the sample season</button></div></div>
+    <div><h2>Drop an image folder here</h2>
+    <p>JPEG or PNG from any phenocam. About one minute for 3,000 images.</p>
+    <div class="acts"><button class="btn accent" data-act="folder">${ICONS.upload} Choose folder</button><button class="btn ghost" data-act="sample">Use sample data</button></div></div>
   </div></div>`;
   const drop = st.querySelector('#drop');
   ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
@@ -424,8 +415,7 @@ export function thumbUrl(it) {
 function stageImages(st) {
   if (loading) {
     st.innerHTML = `<div class="stage-inner"><div class="card" style="max-width:560px;margin:12vh auto 0;display:grid;gap:12px">
-      <h3 class="h3">Reading images</h3><div class="progress" id="load-bar"><i></i></div><p class="small muted" id="load-txt">Starting…</p>
-      <p class="hint">Each frame is decoded at thumbnail size for analysis. Full-size images stay on your disk.</p></div></div>`;
+      <h3 class="h3">Reading images</h3><div class="progress" id="load-bar"><i></i></div><p class="small muted mono" id="load-txt">0</p></div></div>`;
     return;
   }
   const cams = summarise(S.items);
@@ -433,12 +423,12 @@ function stageImages(st) {
   const step = Math.max(1, Math.floor(sample.length / 36));
   const picks = sample.filter((_, i) => i % step === 0).slice(0, 36);
   st.innerHTML = `<div class="stage-inner">
-    <div class="card"><div class="card-head"><h3>What the file names say</h3><span class="small muted">${fmt.int(S.items.length)} files</span></div>
+    <div class="card"><div class="card-head"><h3>File names</h3><span class="small muted">${fmt.int(S.items.length)} files</span></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Camera</th><th>Naming pattern</th>${TYPES.map((t) => `<th class="num">${t}</th>`).join('')}<th>First</th><th>Last</th></tr></thead>
       <tbody>${cams.map((c) => `<tr><td><b>${esc(c.camera)}</b></td><td class="small">${esc(c.patterns.join(', '))}</td>${TYPES.map((t) => `<td class="num">${c.types[t] ? fmt.int(c.types[t]) : '—'}</td>`).join('')}<td>${fmt.date(c.first)}</td><td>${fmt.date(c.last)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="hint" style="margin-top:10px">RGB frames give the colour indices. IR frames paired within three minutes of an RGB frame give camera NDVI, and NDVI frames are read back through their colour bar.</p>
+      <p class="hint" style="margin-top:10px">IR and NDVI images taken within 3 minutes of an RGB image are paired with it.</p>
     </div>
-    <div class="card"><div class="card-head"><h3>Across the record · ${esc(S.camera || '')}</h3><span class="small muted">every ${step === 1 ? '' : `${step}th `}frame</span></div>
+    <div class="card"><div class="card-head"><h3>Images · ${esc(S.camera || '')}</h3><span class="small muted">${step === 1 ? 'all' : `every ${step}th`}</span></div>
       <div class="thumbs">${picks.map((it) => `<div class="thumb"><img src="${thumbUrl(it)}" alt="" loading="lazy" decoding="async"><span class="cap">${fmt.stamp(it.time)}</span></div>`).join('')}</div>
     </div></div>`;
 }

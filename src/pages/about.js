@@ -10,7 +10,7 @@ document.querySelector('#copy-bib').addEventListener('click', async (e) => {
     e.target.textContent = 'Copied';
     setTimeout(() => { e.target.textContent = 'Copy BibTeX'; }, 1800);
   } catch {
-    toast('Copy did not work here; select the text instead.', { error: true });
+    toast('Copy failed. Select the text instead.', { error: true });
   }
 });
 
@@ -22,9 +22,9 @@ const err = (el, msg) => {
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   const checks = [
-    [form.name, form.name.value.trim().length > 1, 'Add your name.'],
-    [form.email, /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.value.trim()), 'Add an email we can reply to.'],
-    [form.message, form.message.value.trim().length > 4, 'Write a few words.'],
+    [form.name, form.name.value.trim().length > 1, 'Enter your name.'],
+    [form.email, /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.value.trim()), 'Enter a valid email.'],
+    [form.message, form.message.value.trim().length > 4, 'Enter a message.'],
   ];
   let first = null;
   for (const [el, ok, msg] of checks) { err(el, ok ? '' : msg); if (!ok && !first) first = el; }
@@ -32,13 +32,13 @@ form.addEventListener('submit', async (e) => {
   const btn = document.querySelector('#contact-send');
   const status = document.querySelector('#contact-status');
   btn.disabled = true;
-  btn.textContent = 'Sending…';
+  btn.textContent = 'Sending';
   try {
     await sendForm(`PhenoAI: ${form.topic.value}`, Object.fromEntries(new FormData(form).entries()));
     form.reset();
-    status.textContent = 'Sent. We will reply by email.';
+    status.textContent = 'Message sent.';
   } catch (ex) {
-    status.textContent = `Could not send: ${ex.message}`;
+    status.textContent = `Not sent: ${ex.message}`;
   } finally {
     btn.disabled = false;
     btn.textContent = 'Send message';

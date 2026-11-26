@@ -109,6 +109,41 @@ export function levenbergMarquardt(f, x, y, p0, opts = {}) {
   return { params: p, rss: cost, iterations: iter, converged };
 }
 
+/**
+ * Standard errors of fitted parameters from the Jacobian at the optimum
+ * (cov = s² (JᵀJ)⁻¹, s² = RSS / (n − p)), as nonlinear-regression tools report them.
+ * Parameters pinned at a bound get no standard error.
+ */
+export function parameterErrors(f, x, y, params, lower = [], upper = []) {
+  const n = x.length, m = params.length;
+  if (n <= m) return params.map(() => null);
+  const J = x.map(() => new Array(m));
+  for (let j = 0; j < m; j++) {
+    const h = 1e-6 * Math.max(1, Math.abs(params[j]));
+    const pp = params.slice(); pp[j] += h;
+    const pm = params.slice(); pm[j] -= h;
+    for (let i = 0; i < n; i++) J[i][j] = (f(x[i], pp) - f(x[i], pm)) / (2 * h);
+  }
+  const JTJ = Array.from({ length: m }, (_, a) => Array.from({ length: m }, (_, b) => J.reduce((s, row) => s + row[a] * row[b], 0)));
+  const inv = invert(JTJ);
+  if (!inv) return params.map(() => null);
+  const rss = x.reduce((s, t, i) => s + (y[i] - f(t, params)) ** 2, 0);
+  const s2 = rss / (n - m);
+  return params.map((v, j) => {
+    const atBound = (lower[j] != null && Math.abs(v - lower[j]) < 1e-9 * Math.max(1, Math.abs(v))) || (upper[j] != null && Math.abs(v - upper[j]) < 1e-9 * Math.max(1, Math.abs(v)));
+    const varj = s2 * inv[j][j];
+    return atBound || !(varj >= 0) ? null : Math.sqrt(varj);
+  });
+}
+
+/** Two-sided 97.5% Student t quantile (good to 3 decimals for df ≥ 3). */
+export function t975(df) {
+  if (!(df > 0)) return NaN;
+  const z = 1.959964;
+  const g1 = (z ** 3 + z) / 4, g2 = (5 * z ** 5 + 16 * z ** 3 + 3 * z) / 96, g3 = (3 * z ** 7 + 19 * z ** 5 + 17 * z ** 3 - 15 * z) / 384;
+  return z + g1 / df + g2 / df ** 2 + g3 / df ** 3;
+}
+
 export function quantile(sorted, q) {
   if (!sorted.length) return NaN;
   const pos = (sorted.length - 1) * q;

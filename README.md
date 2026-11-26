@@ -1,19 +1,14 @@
 # PhenoAI 2.0
 
-PhenoAI 2.0 takes a folder of phenocam images and returns phenophase dates. The
-whole chain runs in the browser: reading file names, cleaning frames, drawing or
-learning an area of interest, calibrating against the reference panel, computing
-colour indices, fitting seasonal curves and reading off transition dates. Weather,
-satellite and flux-tower records for the same site can be pulled in beside the
-results.
+Phenocam image processing in the browser. Load a folder of images and get start,
+peak and end of season. Nothing to install; images are not uploaded.
 
 **Live site:** https://itsakashpandey.github.io/PhenoAI-2.0/
 
-It is the browser edition of [PhenoAI](https://github.com/ItsAkashPandey/phenoAI-package),
-the Python framework described in Kumar, Khare and Rossi (2025),
-*Ecological Informatics* 88, 103134.
+Browser version of [PhenoAI](https://github.com/ItsAkashPandey/phenoAI-package)
+(Kumar, Khare and Rossi, 2025, *Ecological Informatics* 88, 103134).
 
-## What is in the Studio
+## Studio steps
 
 | Step | What happens |
 |---|---|
@@ -24,7 +19,6 @@ the Python framework described in Kumar, Khare and Rossi (2025),
 | Fit | Double logistic (Beck), double logistic with greendown (Elmore), piecewise logistic (Zhang), asymmetric Gaussian, single logistic, penalised spline (GAM) and Savitzky–Golay, ranked by AICc. Automatic seasons cut at troughs, so double cropping and cross-year seasons work. Parameters can be moved by hand. |
 | Phenology | Green-up onset, 10–90% threshold dates, steepest change, maturity, peak, senescence, dormancy, length of season, rates and integrated greenness, with bootstrap intervals; ERA5 weather, MODIS NDVI/EVI/GPP/LAI and flux files overlaid with lagged correlation. |
 
-Images are decoded in the browser and never uploaded.
 
 ## Data the site carries
 

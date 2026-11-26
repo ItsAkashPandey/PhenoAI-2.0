@@ -14,10 +14,10 @@ export const ICONS = {
 export const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#116b3d"/><path d="M6 23.5c3.2 0 4.2-.6 5.6-4.2 1.6-4.2 2.4-9.8 4.6-9.8s2.9 5.6 4.5 9.8c1.4 3.6 2.5 4.2 5.3 4.2" fill="none" stroke="#f1f2ec" stroke-width="2.2" stroke-linecap="round"/><circle cx="16.2" cy="9.6" r="2.1" fill="#d4e8c2"/></svg>`;
 
 const LINKS = [
-  ['explore/', 'Explore'],
   ['studio/', 'Studio'],
-  ['contribute/', 'Contribute'],
-  ['about/', 'About'],
+  ['explore/', 'Map'],
+  ['contribute/', 'Register'],
+  ['about/', 'Method'],
 ];
 
 export function mountShell({ page, night = false } = {}) {
@@ -79,20 +79,20 @@ export function mountFooter() {
       <div class="cols">
         <div>
           <a class="brand" href="${asset('')}">${LOGO}<span>PhenoAI</span><span class="ver">2.0</span></a>
-          <p class="pitch">An open pipeline for phenocam imagery that runs in the browser. Images stay on your device unless you choose to contribute them.</p>
+          <p class="pitch">Phenocam image processing in the browser. Free and open source.</p>
         </div>
         <div><h2>Use</h2><ul>
           <li><a href="${asset('studio/')}">Studio</a></li>
-          <li><a href="${asset('explore/')}">Explore the map</a></li>
-          <li><a href="${asset('contribute/')}">Contribute a camera</a></li>
+          <li><a href="${asset('explore/')}">Map</a></li>
+          <li><a href="${asset('contribute/')}">Register a camera</a></li>
         </ul></div>
         <div><h2>Project</h2><ul>
           <li><a href="${asset('about/')}#method">Method</a></li>
-          <li><a href="${asset('about/')}#cite">How to cite</a></li>
-          <li><a href="${asset('about/')}#contact">Contact &amp; feedback</a></li>
+          <li><a href="${asset('about/')}#cite">Citation</a></li>
+          <li><a href="${asset('about/')}#contact">Contact</a></li>
         </ul></div>
         <div><h2>Code</h2><ul>
-          <li><a href="${CONFIG.repo}" rel="noopener">PhenoAI 2.0 on GitHub</a></li>
+          <li><a href="${CONFIG.repo}" rel="noopener">Source code</a></li>
           <li><a href="${CONFIG.package}" rel="noopener">Python package</a></li>
           <li><a href="${CONFIG.repo}/issues" rel="noopener">Report an issue</a></li>
         </ul></div>

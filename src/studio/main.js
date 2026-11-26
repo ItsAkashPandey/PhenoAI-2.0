@@ -14,6 +14,7 @@ const STEPS = [files, clean, aoi, extract, fit, phenology];
 mountShell({ page: 'studio/' });
 
 const stepsEl = $('#steps');
+const CHECK = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 6.2 2.3 2.3 4.7-5"/></svg>';
 const panel = $('#panel');
 const stage = $('#stage');
 let current = null;
@@ -21,7 +22,8 @@ let current = null;
 function renderSteps() {
   stepsEl.innerHTML = STEPS.map((s, i) => {
     const ok = s.available();
-    return `<button type="button" data-i="${i}" ${ok ? '' : 'disabled'} ${S.step === i ? 'aria-current="step"' : ''} class="${i < S.step && ok ? 'done' : ''}" title="${esc(s.hint || '')}"><span class="n">${i + 1}</span><span class="lbl">${s.label}</span></button>`;
+    const done = i < S.step && ok;
+    return `${i ? '<span class="sep" aria-hidden="true"></span>' : ''}<button type="button" data-i="${i}" ${ok ? '' : 'disabled'} ${S.step === i ? 'aria-current="step"' : ''} class="${done ? 'done' : ''}" title="${esc(s.hint || '')}"><span class="n">${done ? CHECK : i + 1}</span><span class="lbl">${s.label}</span></button>`;
   }).join('');
 }
 stepsEl.addEventListener('click', (e) => {
@@ -54,13 +56,13 @@ $('#proj-name').addEventListener('input', (e) => { S.name = e.target.value.trim(
 const dlg = document.createElement('dialog');
 dlg.className = 'sheet';
 dlg.innerHTML = `<form class="sheet-body" method="dialog" novalidate>
-  <div class="sheet-head"><div><h2 class="h3">Send feedback</h2><p class="small muted">What worked, what broke, what is missing. It goes straight to the maintainers.</p></div>
+  <div class="sheet-head"><div><h2 class="h3">Feedback</h2><p class="small muted">Tell us what worked, what broke or what is missing.</p></div>
   <button class="icon-btn" value="cancel" aria-label="Close">✕</button></div>
-  <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label">How useful was the Studio today?</legend>
-    <div class="seg" role="radiogroup" id="fb-rate">${['Not yet', 'Somewhat', 'Very'].map((r) => `<button type="button" aria-pressed="false" data-v="${r}">${r}</button>`).join('')}</div></fieldset>
-  <label class="field"><span>Your message</span><textarea class="textarea" name="message" required minlength="5"></textarea><small class="error" id="fb-err"></small></label>
-  <label class="field"><span>Email (optional, if you want a reply)</span><input class="input" name="email" type="email" autocomplete="email" /></label>
-  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" value="cancel">Cancel</button><button class="btn accent" id="fb-send" type="submit">Send feedback</button></div>
+  <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label">Rating</legend>
+    <div class="seg" role="radiogroup" id="fb-rate">${['Not useful', 'OK', 'Useful'].map((r) => `<button type="button" aria-pressed="false" data-v="${r}">${r}</button>`).join('')}</div></fieldset>
+  <label class="field"><span>Message</span><textarea class="textarea" name="message" required minlength="5"></textarea><small class="error" id="fb-err"></small></label>
+  <label class="field"><span>Email (optional)</span><input class="input" name="email" type="email" autocomplete="email" /></label>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" value="cancel">Cancel</button><button class="btn accent" id="fb-send" type="submit">Send</button></div>
 </form>`;
 document.body.append(dlg);
 let rating = '';
@@ -76,22 +78,22 @@ dlg.querySelector('form').addEventListener('submit', async (e) => {
   const f = e.target;
   const msg = f.message.value.trim();
   const err = dlg.querySelector('#fb-err');
-  if (msg.length < 5) { err.textContent = 'Write a few words so we know what to look at.'; f.message.setAttribute('aria-invalid', 'true'); f.message.focus(); return; }
+  if (msg.length < 5) { err.textContent = 'Write a message.'; f.message.setAttribute('aria-invalid', 'true'); f.message.focus(); return; }
   err.textContent = '';
   f.message.removeAttribute('aria-invalid');
   const btn = dlg.querySelector('#fb-send');
   btn.disabled = true;
-  btn.textContent = 'Sending…';
+  btn.textContent = 'Sending';
   try {
     await sendForm('PhenoAI Studio feedback', { rating, message: msg, email: f.email.value.trim(), step: STEPS[S.step].label, source: S.source || 'none', userAgent: navigator.userAgent });
     dlg.close();
     f.reset();
-    toast('Thanks — your feedback was sent.');
+    toast('Feedback sent. Thank you.');
   } catch (ex) {
-    err.textContent = `Could not send: ${ex.message}`;
+    err.textContent = `Not sent: ${ex.message}`;
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Send feedback';
+    btn.textContent = 'Send';
   }
 });
 

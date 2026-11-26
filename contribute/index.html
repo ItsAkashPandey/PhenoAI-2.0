@@ -3,24 +3,24 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Contribute a camera · PhenoAI 2.0</title>
-  <meta name="description" content="Register a phenocam, share where its images live and choose a licence. Checked sites appear on the map for everyone to process." />
+  <title>Register a camera · PhenoAI 2.0</title>
+  <meta name="description" content="Register a phenocam site with its location and a link to the images." />
   <meta name="theme-color" content="#f5f4ef" />
   <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
-  <meta property="og:title" content="Contribute a camera · PhenoAI 2.0" />
+  <meta property="og:title" content="Register a camera · PhenoAI 2.0" />
   <meta property="og:image" content="../og.jpg" />
 </head>
 <body class="page">
   <main id="main">
     <header class="page-head wrap">
       <p class="eyebrow">Contribute</p>
-      <h1 class="h1">Add a phenocam to the network.</h1>
-      <p class="lead">Tower cameras, field masts and fixed trail cameras pointed at vegetation are all welcome. Tell us where the camera is and where its images live; we check the first frames, then the site goes on the map for anyone to process.</p>
+      <h1 class="h1">Register a phenocam</h1>
+      <p class="lead">Any fixed camera pointed at vegetation. Send the location and a link to the images. After a check, the site is listed on the map.</p>
     </header>
     <div class="wrap page-grid">
       <form class="form" id="contrib" novalidate>
         <fieldset>
-          <legend class="h3">You</legend>
+          <legend class="h3">Contact</legend>
           <div class="row2">
             <label class="field"><span>Name</span><input class="input" name="name" autocomplete="name" required><small class="error"></small></label>
             <label class="field"><span>Email</span><input class="input" name="email" type="email" autocomplete="email" required><small class="error"></small></label>
@@ -32,7 +32,7 @@
         </fieldset>
 
         <fieldset>
-          <legend class="h3">The camera site</legend>
+          <legend class="h3">Site</legend>
           <label class="field"><span>Site name</span><input class="input" name="site" required placeholder="e.g. Upper meadow tower"><small class="error"></small></label>
           <div class="row3">
             <label class="field"><span>Latitude</span><input class="input mono" name="lat" inputmode="decimal" required placeholder="29.9315"><small class="error"></small></label>
@@ -40,9 +40,9 @@
             <div class="field"><span>&nbsp;</span><button class="btn ghost" type="button" id="locate">Use my location</button></div>
           </div>
           <div class="row2">
-            <label class="field"><span>Vegetation in view</span><select class="select" name="ecosystem" required>
+            <label class="field"><span>Vegetation</span><select class="select" name="ecosystem" required>
               <option value="">Choose…</option><option>Cropland</option><option>Deciduous broadleaf forest</option><option>Evergreen needleleaf forest</option><option>Evergreen broadleaf forest</option><option>Mixed forest</option><option>Grassland or meadow</option><option>Shrubland</option><option>Wetland</option><option>Alpine or tundra</option><option>Other</option></select><small class="error"></small></label>
-            <label class="field"><span>Main species or crop <em>optional</em></span><input class="input" name="species" placeholder="e.g. Triticum aestivum, Quercus leucotrichophora"></label>
+            <label class="field"><span>Species or crop <em>optional</em></span><input class="input" name="species" placeholder="e.g. Triticum aestivum, Quercus leucotrichophora"></label>
           </div>
           <div class="row3">
             <label class="field"><span>Camera model</span><input class="input" name="camera" placeholder="e.g. StarDot NetCam SC"></label>
@@ -51,47 +51,47 @@
           </div>
           <div class="row2">
             <label class="field"><span>First image</span><input class="input mono" name="since" type="date"></label>
-            <label class="field"><span>How often it takes a picture</span><select class="select" name="interval"><option>Every 15–30 minutes</option><option>Hourly</option><option>A few times a day</option><option>Once a day</option></select></label>
+            <label class="field"><span>Image interval</span><select class="select" name="interval"><option>Every 15–30 minutes</option><option>Hourly</option><option>A few times a day</option><option>Once a day</option></select></label>
           </div>
-          <label class="check"><input type="checkbox" name="panel"><span>A white or grey reference panel is in view</span></label>
-          <label class="check"><input type="checkbox" name="ir"><span>The camera also takes infrared or NDVI frames</span></label>
+          <label class="check"><input type="checkbox" name="panel"><span>White or grey panel in view</span></label>
+          <label class="check"><input type="checkbox" name="ir"><span>Camera also records IR or NDVI</span></label>
         </fieldset>
 
         <fieldset>
-          <legend class="h3">The images</legend>
-          <label class="field"><span>Link to the image folder</span><input class="input" name="link" type="url" required placeholder="https://… (Google Drive, Dropbox, OneDrive, Zenodo, S3)"><small class="error"></small>
-            <small class="hint">Share the folder as “anyone with the link can view”. We copy, never move, your files.</small></label>
-          <div class="field"><span>A few sample frames <em>optional, for a quick check here</em></span>
-            <label class="drop-sm" id="samples"><input type="file" accept="image/*" multiple hidden><span>Choose up to six images, ideally from different seasons</span></label>
+          <legend class="h3">Images</legend>
+          <label class="field"><span>Image folder link</span><input class="input" name="link" type="url" required placeholder="https://… (Google Drive, Dropbox, OneDrive, Zenodo, S3)"><small class="error"></small>
+            <small class="hint">Set sharing to “anyone with the link can view”.</small></label>
+          <div class="field"><span>Sample images <em>optional</em></span>
+            <label class="drop-sm" id="samples"><input type="file" accept="image/*" multiple hidden><span>Choose up to 6 images from different seasons</span></label>
             <div class="sample-grid" id="sample-grid"></div><small class="hint" id="sample-note"></small></div>
           <div class="field"><span>Licence</span>
             <div class="seg seg-fill" role="radiogroup" id="licence">
               <button type="button" aria-pressed="true" data-v="CC BY 4.0">CC BY 4.0</button><button type="button" aria-pressed="false" data-v="CC0">CC0</button><button type="button" aria-pressed="false" data-v="Ask first">Ask before reuse</button>
             </div>
-            <small class="hint">CC BY 4.0 lets anyone reuse the images with credit to you; most phenology networks use it.</small></div>
+            <small class="hint">CC BY 4.0: free reuse with credit. Used by most phenology networks.</small></div>
         </fieldset>
 
         <fieldset>
           <legend class="sr">Agreement</legend>
-          <label class="check"><input type="checkbox" name="rights" required><span>I am allowed to share these images.</span></label>
-          <label class="check"><input type="checkbox" name="people" required><span>The images do not show identifiable people or private property beyond the study area.</span></label>
+          <label class="check"><input type="checkbox" name="rights" required><span>I have the right to share these images.</span></label>
+          <label class="check"><input type="checkbox" name="people" required><span>The images show no identifiable people.</span></label>
           <small class="error" id="agree-err"></small>
         </fieldset>
-        <div class="form-foot"><button class="btn accent" type="submit" id="send">Send the camera details</button><p class="small muted" id="form-status" role="status"></p></div>
+        <div class="form-foot"><button class="btn accent" type="submit" id="send">Register camera</button><p class="small muted" id="form-status" role="status"></p></div>
       </form>
 
       <aside class="side">
         <div class="side-card">
-          <h2 class="h3">What happens next</h2>
+          <h2 class="h3">After you send</h2>
           <ol class="steps-list">
-            <li><b>We read a sample.</b> File names, capture times and image quality are checked with the same code the Studio runs.</li>
-            <li><b>We reply by email</b> with a draft area of interest and any questions about the view.</li>
-            <li><b>The site goes live.</b> It appears on the map with your credit and licence, and its series can be fitted in the Studio.</li>
+            <li><b>Check.</b> We test file names, dates and image quality with the Studio.</li>
+            <li><b>Reply.</b> You get an email with a draft area of interest.</li>
+            <li><b>Listing.</b> The site appears on the map with your name and licence.</li>
           </ol>
         </div>
         <div class="side-card">
-          <h2 class="h3">A good phenocam view</h2>
-          <p class="small">Point the camera 20–30° below the horizon at the canopy you care about, keep a reference panel in view, fix the white balance, and leave the mount alone between seasons. The <a class="link" href="https://phenocam.nau.edu/webcam/tools/" rel="noopener">PhenoCam Network guidelines</a> cover the details.</p>
+          <h2 class="h3">Camera setup</h2>
+          <ul class="steps-list"><li>Tilt 20–30° below the horizon</li><li>Keep a white panel in view</li><li>Fix white balance and exposure</li><li>Do not move the mount</li></ul><p class="small">Details: <a class="link" href="https://phenocam.nau.edu/webcam/tools/" rel="noopener">PhenoCam Network guidelines</a>.</p>
         </div>
       </aside>
     </div>

@@ -1,7 +1,7 @@
 // Step 4 — extract: per-image channel values inside each AOI, indices, panel
 // calibration, daily summaries and the spreadsheet export.
 
-import { S, emit, ask, activeItems, fmt, setStep, PALETTE } from './state.js';
+import { S, emit, ask, activeItems, fmt, PALETTE, panelHTML, bindNav } from './state.js';
 import { buildTable, availableIndices, indexLabel, dailySummary } from '../engine/extract.js';
 import { aggregate } from '../engine/series.js';
 import { workbook, toRows, toCSV, download } from '../lib/xlsx.js';
@@ -65,7 +65,7 @@ export default {
   available: () => S.source === 'images' && vegRois().length > 0,
   async render(p, st) {
     if (S.dirty.measure || !S.table.length) {
-      p.innerHTML = '<div class="panel-inner"><h2>Extract</h2><p class="intro">Measuring every frame…</p><div class="progress"><i style="width:60%"></i></div></div>';
+      p.innerHTML = panelHTML({ step: 3, title: 'Extract', next: false, body: '<p class="intro">Measuring images</p><div class="progress"><i style="width:60%"></i></div>' });
       try { await measure(); emit('refresh-steps'); } catch (err) { toast(err.message, { error: true }); return; }
       if (S.step !== 3) return;
     }
@@ -81,38 +81,35 @@ export default {
     const rawDaily = hasCal ? pairDaily(base) : null;
     const calDaily = hasCal ? pairDaily(calKey) : null;
 
-    p.innerHTML = `<div class="panel-inner">
-      <div><h2>Extract</h2><p class="intro">Red, green and blue means inside each area for every kept frame, turned into indices and summarised per day.</p></div>
+    p.innerHTML = panelHTML({ step: 3, title: 'Extract', hint: 'Mean R, G, B inside the area for each image, then one value per day.', body: `
       ${vegRois().length > 1 ? `<label class="field"><span>Area</span><select class="select" id="roi">${vegRois().map((r) => `<option value="${r.id}" ${r.id === S.roiId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
       <label class="field"><span>Index</span><select class="select" id="idx">${keys.map((k) => `<option value="${k}" ${k === S.index ? 'selected' : ''}>${indexLabel(k)}</option>`).join('')}</select></label>
-      <div class="group"><span class="label">Value per day</span><div class="seg" id="stat">${[['p90', '90th percentile'], ['mean', 'Mean'], ['median', 'Median']].map(([v, l]) => `<button type="button" aria-pressed="${S.stat === v}" data-v="${v}">${l}</button>`).join('')}</div>
-        <p class="hint">The 90th percentile of each day’s frames is the PhenoCam convention: it favours the clearest light of the day.</p></div>
-      <div class="group"><span class="label">Reference panel</span>${panel ? (S.calibrate ? `<p class="note good">Calibrated indices added${clipped ? `; ${clipped} frames skipped where the panel was clipped white` : ''}.</p>` : '<p class="note">Panel marked; calibration is switched off in AOI.</p>') : '<p class="note">No panel marked. Add one in AOI to correct for changing light.</p>'}</div>
+      <div class="group"><span class="label">Daily value</span><div class="seg seg-fill" id="stat">${[['p90', '90th pct.'], ['mean', 'Mean'], ['median', 'Median']].map(([v, l]) => `<button type="button" aria-pressed="${S.stat === v}" data-v="${v}">${l}</button>`).join('')}</div>
+        <p class="hint">90th percentile is the PhenoCam standard.</p></div>
+      <div class="group"><span class="label">White panel</span>${panel ? (S.calibrate ? `<p class="note good">Calibrated indices added${clipped ? `. ${clipped} images skipped (panel overexposed)` : ''}.</p>` : '<p class="note">Panel marked, calibration off.</p>') : '<p class="note">No panel. Mark it in AOI to correct for light changes.</p>'}</div>
       <div class="group"><span class="label">Download</span>
-        <button class="btn ghost sm" id="xlsx">${ICONS.download} Excel workbook (.xlsx)</button>
-        <div class="row2"><button class="btn ghost sm" id="csv-img">Per image CSV</button><button class="btn ghost sm" id="csv-day">Daily CSV</button></div></div>
-    </div>
-    <div class="panel-foot"><button class="btn accent" id="next">Fit curves</button></div>`;
+        <button class="btn ghost sm" id="xlsx">${ICONS.download} Excel (.xlsx)</button>
+        <div class="row2"><button class="btn ghost sm" id="csv-img">Per-image CSV</button><button class="btn ghost sm" id="csv-day">Daily CSV</button></div></div>` });
     p.querySelector('#roi')?.addEventListener('change', (e) => { S.roiId = e.target.value; S.dirty.analyze = true; emit('rerender'); });
     p.querySelector('#idx').onchange = (e) => { S.index = e.target.value; S.dirty.analyze = true; emit('rerender'); };
     p.querySelector('#stat').onclick = (e) => { const b = e.target.closest('button'); if (b) { S.stat = b.dataset.v; S.dirty.analyze = true; emit('rerender'); } };
     p.querySelector('#xlsx').onclick = () => exportWorkbook();
     p.querySelector('#csv-img').onclick = () => download(toCSV(toRows(S.table.map((r) => ({ ...r, time: fmt.stamp(r.time) })))), `${S.name.replace(/[^\w-]+/g, '_')}_per_image.csv`);
     p.querySelector('#csv-day').onclick = () => download(toCSV(toRows(dailySummary(S.table, keys))), `${S.name.replace(/[^\w-]+/g, '_')}_daily.csv`);
-    p.querySelector('#next').onclick = () => setStep(4);
+    bindNav(p, 3);
 
     const days = series.points.length;
     const nRaw = rawDaily ? noise(rawDaily) : null;
     const nCal = calDaily ? noise(calDaily) : null;
     st.innerHTML = `<div class="stage-inner">
       <div class="kpis">
-        <div class="kpi"><span>Frames measured</span><b>${fmt.int(series.raw.length)}</b></div>
+        <div class="kpi"><span>Images</span><b>${fmt.int(series.raw.length)}</b></div>
         <div class="kpi"><span>Days</span><b>${fmt.int(days)}</b></div>
         <div class="kpi"><span>Area</span><b style="font-size:16px">${esc(roi?.name || '')}</b></div>
-        ${hasCal ? `<div class="kpi"><span>Day-to-day noise</span><b style="font-size:16px">${fmt.n(nRaw, 4)} → ${fmt.n(nCal, 4)}</b><small>raw → panel-calibrated</small></div>` : ''}
+        ${hasCal ? `<div class="kpi"><span>Day-to-day noise</span><b style="font-size:16px">${fmt.n(nRaw, 4)} → ${fmt.n(nCal, 4)}</b><small>raw → calibrated</small></div>` : ''}
       </div>
-      <div class="card"><div class="card-head"><h3>${esc(series.label)}</h3><div class="legend"><span><i style="background:#9fb7a6"></i>each frame</span><span><i style="background:#116b3d"></i>daily value</span>${hasCal ? '<span><i style="background:#c0701f"></i>other version</span>' : ''}</div></div><div id="ex-chart"></div></div>
-      <div class="card"><div class="card-head"><h3>Latest frames</h3><span class="small muted">first columns of the per-image table</span></div>
+      <div class="card"><div class="card-head"><h3>${esc(series.label)}</h3><div class="legend"><span><i style="background:#9fb7a6"></i>image</span><span><i style="background:#116b3d"></i>daily</span>${hasCal ? `<span><i style="background:#c0701f"></i>${S.index === calKey ? 'raw' : 'calibrated'}</span>` : ''}</div></div><div id="ex-chart"></div></div>
+      <div class="card"><div class="card-head"><h3>Last 8 images</h3></div>
         <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Time</th><th>Area</th><th class="num">R</th><th class="num">G</th><th class="num">B</th><th class="num">GCC</th>${keys.includes('gcc_cal') ? '<th class="num">GCC cal.</th>' : ''}${keys.includes('ndvi_cam') ? '<th class="num">Cam. NDVI</th>' : ''}${keys.includes('ndvi_img') ? '<th class="num">NDVI img</th>' : ''}</tr></thead>
         <tbody>${S.table.filter((r) => r.roiId === S.roiId).slice(-8).reverse().map((r) => `<tr><td>${fmt.stamp(r.time)}</td><td>${esc(r.roi)}</td><td class="num">${fmt.n(r.R, 1)}</td><td class="num">${fmt.n(r.G, 1)}</td><td class="num">${fmt.n(r.B, 1)}</td><td class="num">${fmt.n(r.gcc, 4)}</td>${keys.includes('gcc_cal') ? `<td class="num">${fmt.n(r.gcc_cal, 4)}</td>` : ''}${keys.includes('ndvi_cam') ? `<td class="num">${fmt.n(r.ndvi_cam, 3)}</td>` : ''}${keys.includes('ndvi_img') ? `<td class="num">${fmt.n(r.ndvi_img, 3)}</td>` : ''}</tr>`).join('')}</tbody></table></div></div>
     </div>`;

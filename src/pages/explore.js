@@ -111,7 +111,7 @@ function list() {
     ...filtered('ameriflux').map((s) => ({ ...s, kind: 'ameriflux' })),
   ].map((s) => ({ ...s, d: km(here, s) })).sort((a, b) => (a.kind === 'stations' && !state.q ? -1 : 0) - (b.kind === 'stations' && !state.q ? -1 : 0) || a.d - b.d);
   const shown = all.slice(0, 80);
-  body.innerHTML = `<p class="ex-count">${all.length.toLocaleString('en')} sites${all.length > 80 ? ' · nearest 80 to the map centre' : ''}</p>
+  body.innerHTML = `<p class="ex-count">${all.length.toLocaleString('en')} sites${all.length > 80 ? ' · 80 nearest shown' : ''}</p>
     <ul class="ex-list">${shown.map((s) => {
       const color = s.kind === 'stations' ? '#121413' : s.kind === 'phenocam' ? VEG_COLORS[s.veg] || '#2f8f4e' : '#c0701f';
       const sub = s.kind === 'stations' ? s.ecosystem : s.kind === 'phenocam' ? `${PHENOCAM_VEG[s.veg] || 'PhenoCam'}${s.active ? '' : ' · inactive'}` : `${IGBP[s.igbp] || s.igbp || ''} · ${s.country || ''}`;
@@ -153,7 +153,7 @@ function open(kind, id, fly) {
       <p class="small">${esc(s.about)}</p>
       ${facts([['Ecosystem', esc(s.ecosystem)], ['Since', esc(s.since)], ['Position', `${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}${s.approx ? ' (approx.)' : ''}`], ['Elevation', s.elev ? `${s.elev} m` : '']])}
       <div class="ex-rois">${s.cameras.map((c) => `<div class="ex-roi"><span><b>${esc(c.label)}</b><small>${esc(c.types.join(' · '))} · since ${esc(c.since)}</small></span>
-        <span class="ex-actions">${c.archiveOnly ? '' : `<a class="btn sm ghost" href="${asset(`studio/?station=${c.id}`)}">Fit series</a>`}<a class="btn sm accent" href="${asset(`studio/?archive=${c.id}`)}">Process images</a></span></div>`).join('')}</div>`;
+        <span class="ex-actions">${c.archiveOnly ? '' : `<a class="btn sm ghost" href="${asset(`studio/?station=${c.id}`)}">Fit daily GCC</a>`}<a class="btn sm accent" href="${asset(`studio/?archive=${c.id}`)}">Process images</a></span></div>`).join('')}</div>`;
   } else if (kind === 'phenocam') {
     const links = phenocamLinks(s.id);
     const rois = state.rois.filter((r) => r.site === s.id);
@@ -161,21 +161,21 @@ function open(kind, id, fly) {
     html = `${back}<div><h2>${esc(s.id)}</h2><p class="sub">${esc(s.desc || '')}</p></div>
       <div class="ex-photo"><img src="${links.latest}" alt="Latest image from ${esc(s.id)}" loading="lazy" onerror="this.parentElement.hidden=true"></div>
       ${facts([['Vegetation', esc(PHENOCAM_VEG[s.veg] || s.veg || '—')], ['Record', `${esc(s.first || '?')} – ${s.active ? 'now' : esc(s.last || '?')}`], ['Elevation', s.elev != null ? `${s.elev} m` : ''], ['Climate', [s.kg, s.mat != null ? `${s.mat} °C` : null, s.map != null ? `${Math.round(s.map)} mm` : null].filter(Boolean).join(' · ')], ['Species', esc(s.species || '')], ['Infrared', s.ir ? 'yes' : 'no']])}
-      <div class="ex-rois"><span class="label">Regions of interest</span>${rois.length ? rois.map((r) => {
+      <div class="ex-rois"><span class="label">ROIs</span>${rois.length ? rois.map((r) => {
         const ready = state.mirrored.has(r.roi);
         const csv = phenocamLinks(s.id, r.roi).csv;
         return `<div class="ex-roi"><span><b>${esc(r.roi)}</b><small>${esc(PHENOCAM_VEG[r.veg] || r.veg)} · ${r.years} years${r.desc ? ` · ${esc(r.desc)}` : ''}</small></span>
           <span class="ex-actions">${ready ? `<a class="btn sm accent" href="${asset(`studio/?roi=${encodeURIComponent(r.roi)}&lat=${s.lat}&lon=${s.lon}`)}">Fit in Studio</a>` : `<a class="btn sm ghost" href="${csv}" rel="noopener">CSV ${ICONS.download}</a>`}</span></div>`;
-      }).join('') : '<p class="hint">No published regions of interest yet.</p>'}
-      ${rois.some((r) => !state.mirrored.has(r.roi)) ? '<p class="hint">Download a summary CSV and drop it into the Studio’s Files step to fit it.</p>' : ''}</div>
+      }).join('') : '<p class="hint">No ROIs published.</p>'}
+      ${rois.some((r) => !state.mirrored.has(r.roi)) ? '<p class="hint">Download the CSV, then open it in Studio.</p>' : ''}</div>
       ${near.length ? `<div class="ex-near"><span class="label">Flux towers within 30 km</span>${near.map((n) => `<a href="${n.url}" rel="noopener">${esc(n.id)} · ${esc(n.name)} <span class="mono muted">${n.d.toFixed(1)} km</span></a>`).join('')}</div>` : ''}
-      <a class="link" href="${links.page}" rel="noopener">Site page on the PhenoCam Network ${ICONS.external}</a>`;
+      <a class="link" href="${links.page}" rel="noopener">PhenoCam site page ${ICONS.external}</a>`;
   } else {
     const near = nearby(s, 'phenocam', 30);
     html = `${back}<div><h2>${esc(s.id)}</h2><p class="sub">${esc(s.name)}${s.country ? ` · ${esc(s.country)}` : ''}</p></div>
       ${facts([['Land cover', esc(IGBP[s.igbp] || s.igbp || '—')], ['Tower since', esc(s.began || '?')], ['Ended', esc(s.ended || '—')], ['Climate', esc(s.kg || '')], ['Position', `${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}`], ['Elevation', Number.isFinite(s.elev) ? `${s.elev} m` : '']])}
-      <p class="small">Half-hourly fluxes are free to download from AmeriFlux with an account. Drop the BASE or FLUXNET file into the Studio’s Phenology step and GPP, NEE and LE line up with greenness.</p>
-      <div class="ex-actions"><a class="btn sm accent" href="${s.url}" rel="noopener">AmeriFlux site page ${ICONS.external}</a></div>
+      <p class="small">Download data from AmeriFlux (free account), then add the file in Studio → Phenology.</p>
+      <div class="ex-actions"><a class="btn sm accent" href="${s.url}" rel="noopener">Open on AmeriFlux ${ICONS.external}</a></div>
       ${near.length ? `<div class="ex-near"><span class="label">Phenocams within 30 km</span>${near.map((n) => `<a href="#" data-pc="${esc(n.id)}">${esc(n.id)} <span class="mono muted">${n.d.toFixed(1)} km</span></a>`).join('')}</div>` : ''}`;
   }
   body.innerHTML = `<div class="ex-detail">${html}</div>`;
@@ -213,7 +213,7 @@ function refresh() {
 
 // data
 (async () => {
-  body.innerHTML = '<p class="ex-count">Loading sites…</p>';
+  body.innerHTML = '<p class="ex-count">Loading sites</p>';
   const [pc, st, rois, mir] = await Promise.all([phenocamCameras().catch(() => []), stations(), phenocamRois(), phenocamMirrored()]);
   state.pc = pc.filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lon)).map((c) => ({ ...c, name: c.id }));
   state.st = st;
@@ -228,7 +228,7 @@ function refresh() {
   amerifluxSites().then((af) => {
     state.af = af;
     document.querySelector('#n-af').textContent = af.length.toLocaleString('en');
-  }).catch(() => { document.querySelector('#n-af').textContent = '—'; toast('Flux tower list is unavailable right now.'); })
+  }).catch(() => { document.querySelector('#n-af').textContent = '—'; toast('Flux tower list not available.'); })
     .then(() => { refresh(); if (new URLSearchParams(location.search).get('tower')) route(); });
   route();
 })();
