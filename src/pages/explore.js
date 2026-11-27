@@ -25,7 +25,14 @@ const BASE = {
   },
 };
 
-const map = new maplibregl.Map({ container: 'map', style: BASE.map, center: [20, 28], zoom: 1.9, attributionControl: { compact: true }, maxPitch: 70 });
+const map = new maplibregl.Map({
+  container: 'map', style: BASE.map, center: [20, 28], zoom: 1.9, attributionControl: { compact: true }, maxPitch: 70,
+  pixelRatio: Math.min(2, devicePixelRatio || 1), fadeDuration: 180, maxTileCacheSize: 400, refreshExpiredTiles: false,
+});
+// longer, softer glide after a drag and finer wheel steps, so panning and zooming coast instead of stopping dead
+map.dragPan.enable({ linearity: 0.22, easing: (t) => 1 - (1 - t) ** 3, maxSpeed: 1600, deceleration: 1800 });
+map.scrollZoom.setWheelZoomRate(1 / 320);
+map.scrollZoom.setZoomRate(1 / 90);
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 const pad = () => (innerWidth > 860 ? { left: 420, top: 64, right: 0, bottom: 0 } : { left: 0, top: 64, right: 0, bottom: Math.round(innerHeight * 0.45) });
 map.setPadding(pad());
@@ -109,7 +116,10 @@ function addLayers() {
       'circle-color': ['match', ['get', 'veg'], ...Object.entries(VEG_COLORS).flat(), '#2f8f4e'],
       'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 1, 0.4, 8, 1.4],
     } });
-    map.addLayer({ id: 'sel', type: 'circle', source: 'pc', filter: ['==', ['get', 'id'], ''], paint: { 'circle-radius': 12, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#0f6b3a', 'circle-stroke-width': 3 } });
+    const ring = { 'circle-radius': 12, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#0f6b3a', 'circle-stroke-width': 3 };
+    const selId = state.selected && state.selected.kind !== 'stations' ? state.selected.id : '';
+    map.addLayer({ id: 'sel', type: 'circle', source: 'pc', filter: ['==', ['get', 'id'], state.selected?.kind === 'phenocam' ? selId : ''], paint: ring });
+    map.addLayer({ id: 'sel-af', type: 'circle', source: 'af', filter: ['==', ['get', 'id'], state.selected?.kind === 'ameriflux' ? selId : ''], paint: ring });
     if (handlersBound) return;
     handlersBound = true;
     const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10 });
@@ -185,11 +195,11 @@ function open(kind, id, fly) {
   history.replaceState(null, '', `?${kind === 'stations' ? 'station' : kind === 'phenocam' ? 'site' : 'tower'}=${encodeURIComponent(id)}`);
   markers.forEach((m, k) => m.getElement().firstElementChild.classList.toggle('on', kind === 'stations' && k === s.id));
   if (map.getLayer('sel')) {
-    map.removeLayer('sel');
-    if (kind !== 'stations') map.addLayer({ id: 'sel', type: 'circle', source: kind === 'phenocam' ? 'pc' : 'af', filter: ['==', ['get', 'id'], s.id], paint: { 'circle-radius': 12, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#0f6b3a', 'circle-stroke-width': 3 } });
-    else map.addLayer({ id: 'sel', type: 'circle', source: 'pc', filter: ['==', ['get', 'id'], ''], paint: { 'circle-radius': 0 } });
+    // one selection ring per network; only filters change, so the style is never rebuilt
+    map.setFilter('sel', kind === 'phenocam' ? ['==', ['get', 'id'], s.id] : ['==', ['get', 'id'], '']);
+    if (map.getLayer('sel-af')) map.setFilter('sel-af', kind === 'ameriflux' ? ['==', ['get', 'id'], s.id] : ['==', ['get', 'id'], '']);
   }
-  if (fly) map.flyTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), kind === 'stations' ? 14 : 9), pitch: 50, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 2200, essential: true });
+  if (fly) map.flyTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), kind === 'stations' ? 14 : 9), pitch: 50, curve: 1.6, speed: 1.1, ...(matchMedia('(prefers-reduced-motion: reduce)').matches ? { duration: 0 } : {}), essential: true });
   const back = `<button class="ex-back" id="back" type="button">${I.arrowLeft}All sites</button>`;
   let html = '';
   if (kind === 'stations') {

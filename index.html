@@ -82,13 +82,13 @@
     </section>
 
     <section class="papers" aria-labelledby="papers-title">
-      <div class="wrap papers-grid">
+      <div class="wrap">
         <div class="papers-copy">
           <h2 id="papers-title" class="heading-3">Methods from two published studies</h2>
           <p class="body">The processing follows two papers in Ecological Informatics. Kumar et al. (2025) describe the PhenoAI chain: image quality filters, CNN vegetation segmentation, k-means ROI selection, colour indices and a double logistic fit. Kumar et al. (2026) apply it to wheat with an infrared-enabled PhenoCam, white panel calibration and k = 20 regions, and compare the dates with PlanetScope, Sentinel-2 and field observations.</p>
           <a class="btn ghost" href="./about/#method">Read the method</a>
         </div>
-        <div class="collage" id="collage" aria-label="Collage of the two papers and their key figures"></div>
+        <div class="collage" id="collage" aria-label="The graphical abstracts of the two papers"></div>
       </div>
     </section>
 
@@ -109,6 +109,10 @@
         <a class="btn ghost" href="./explore/">See them on the map</a>
       </div>
       <div class="st-track" id="st-track" tabindex="0" aria-label="Stations, scroll sideways"><div class="st-row" id="st-row"></div></div>
+      <div class="wrap st-foot">
+        <div class="st-progress" aria-hidden="true"><i id="st-bar"></i></div>
+        <div class="st-arrows"><button class="icon-btn" type="button" id="st-prev" aria-label="Previous stations"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4 6 10l6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="icon-btn" type="button" id="st-next" aria-label="More stations"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 4 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+      </div>
     </section>
 
     <section class="cta" aria-labelledby="cta-title">

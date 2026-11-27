@@ -1,8 +1,5 @@
 // Image-side helpers that go beyond colour means: decoding pseudo-colour NDVI
-// frames, detecting camera field-of-view shifts, and a small pixel classifier
-// trained from a few brush strokes to isolate one kind of vegetation.
-
-import { mulberry32 } from './linalg.js';
+// frames and detecting camera field-of-view shifts.
 
 // ---- NDVI frames rendered with a colour bar ----------------------------------
 /**
@@ -54,59 +51,160 @@ export function decodeNdviImage(rgb, w, h, { range = [-1, 1], aspect = 0.75 } = 
 }
 
 // ---- field-of-view shift --------------------------------------------------
-function edges(rgb, w, h, scale = 2) {
-  const W = Math.floor(w / scale), H = Math.floor(h / scale);
-  const g = new Float32Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let s = 0;
-    for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) {
-      const p = ((y * scale + dy) * w + x * scale + dx) * 3;
-      s += rgb[p] * 0.3 + rgb[p + 1] * 0.59 + rgb[p + 2] * 0.11;
-    }
-    g[y * W + x] = s / (scale * scale);
-  }
-  const e = new Float32Array(W * H);
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
-    const i = y * W + x;
-    e[i] = Math.hypot(g[i + 1] - g[i - 1], g[i + W] - g[i - W]);
-  }
-  return { e, W, H };
-}
+// Phase correlation of gradient-magnitude images. Gradients ignore overall
+// brightness, the Hann window stops the frame border from dominating, and the
+// normalised cross-power spectrum gives one sharp peak at the translation,
+// so shifts of up to a quarter of the frame are found to a tenth of a pixel.
 
-/** Best integer translation of `img` against `ref` by normalised cross-correlation of edge maps. */
-export function registerShift(ref, img, maxShift = 6) {
-  const a = ref.e, b = img.e, W = ref.W, H = ref.H;
-  let best = { dx: 0, dy: 0, score: -1 };
-  let zero = -1;
-  const m = maxShift + 1;
-  for (let dy = -maxShift; dy <= maxShift; dy++) for (let dx = -maxShift; dx <= maxShift; dx++) {
-    let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0;
-    for (let y = m; y < H - m; y += 1) {
-      for (let x = m; x < W - m; x += 1) {
-        const va = a[y * W + x];
-        const vb = b[(y + dy) * W + x + dx];
-        sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb; n++;
+const N = 128;
+
+function fft(re, im, inverse) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = ((inverse ? 2 : -2) * Math.PI) / len;
+    const wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k, b = a + len / 2;
+        const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi;
+        re[a] += xr; im[a] += xi;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
       }
     }
-    const cov = sab - (sa * sb) / n;
-    const den = Math.sqrt((saa - (sa * sa) / n) * (sbb - (sb * sb) / n)) || 1;
-    const score = cov / den;
-    if (!dx && !dy) zero = score;
-    if (score > best.score) best = { dx, dy, score };
   }
-  // seasonal change in the canopy shifts edges too: only trust a clear gain over "no movement"
-  if (best.score - zero < 0.04) return { dx: 0, dy: 0, score: zero };
-  return best;
 }
 
-export function edgeMap(rgb, w, h) { return edges(rgb, w, h, 2); }
+function fft2(re, im, inverse) {
+  const r = new Float64Array(N), i = new Float64Array(N);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) { r[x] = re[y * N + x]; i[x] = im[y * N + x]; }
+    fft(r, i, inverse);
+    for (let x = 0; x < N; x++) { re[y * N + x] = r[x]; im[y * N + x] = i[x]; }
+  }
+  for (let x = 0; x < N; x++) {
+    for (let y = 0; y < N; y++) { r[y] = re[y * N + x]; i[y] = im[y * N + x]; }
+    fft(r, i, inverse);
+    for (let y = 0; y < N; y++) { re[y * N + x] = r[y]; im[y * N + x] = i[y]; }
+  }
+}
 
-/** Running median over time, so one odd frame cannot move the areas. */
-export function smoothShifts(shifts, half = 2) {
+/** Windowed gradient field of a frame on a 128-wide grid, in the frequency domain. */
+export function shiftField(rgb, w, h) {
+  const gw = N, gh = Math.min(N, Math.max(8, Math.round((h / w) * N)));
+  const g = new Float32Array(gw * gh);
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const sx = Math.min(w - 1, Math.floor(((x + 0.5) / gw) * w)), sy = Math.min(h - 1, Math.floor(((y + 0.5) / gh) * h));
+    const p = (sy * w + sx) * 3;
+    g[y * gw + x] = rgb[p] * 0.3 + rgb[p + 1] * 0.59 + rgb[p + 2] * 0.11;
+  }
+  const re = new Float64Array(N * N), im = new Float64Array(N * N);
+  let mean = 0;
+  const mag = new Float32Array(gw * gh);
+  for (let y = 1; y < gh - 1; y++) for (let x = 1; x < gw - 1; x++) {
+    const i = y * gw + x;
+    mag[i] = Math.hypot(g[i + 1] - g[i - 1], g[i + gw] - g[i - gw]);
+    mean += mag[i];
+  }
+  mean /= gw * gh;
+  for (let y = 0; y < gh; y++) {
+    const wy = 0.5 - 0.5 * Math.cos((2 * Math.PI * y) / (gh - 1));
+    for (let x = 0; x < gw; x++) {
+      const wx = 0.5 - 0.5 * Math.cos((2 * Math.PI * x) / (gw - 1));
+      re[y * N + x] = (mag[y * gw + x] - mean) * wx * wy;
+    }
+  }
+  fft2(re, im, false);
+  return { re, im, scale: w / gw };
+}
+
+/**
+ * Translation of `img` against `ref` (both from shiftField), in pixels of the
+ * frame they came from. Positive dx: the scene moved right in `img`.
+ * `psr` is the peak-to-sidelobe ratio; below about 6 the match is not trusted.
+ */
+export function phaseShift(ref, img, maxFrac = 0.25) {
+  const re = new Float64Array(N * N), im = new Float64Array(N * N);
+  for (let i = 0; i < N * N; i++) {
+    // conj(ref) * img, normalised to unit magnitude
+    const r = ref.re[i] * img.re[i] + ref.im[i] * img.im[i];
+    const q = ref.re[i] * img.im[i] - ref.im[i] * img.re[i];
+    const m = Math.hypot(r, q) || 1;
+    re[i] = r / m; im[i] = q / m;
+  }
+  fft2(re, im, true);
+  const lim = Math.floor(N * maxFrac);
+  const at = (x, y) => re[(((y % N) + N) % N) * N + (((x % N) + N) % N)];
+  let bx = 0, by = 0, best = -Infinity;
+  for (let y = -lim; y <= lim; y++) for (let x = -lim; x <= lim; x++) {
+    const v = at(x, y);
+    if (v > best) { best = v; bx = x; by = y; }
+  }
+  const sub = (m, c, p) => { const d = m - 2 * c + p; return d < 0 ? (0.5 * (m - p)) / d : 0; };
+  const fx = bx + sub(at(bx - 1, by), best, at(bx + 1, by));
+  const fy = by + sub(at(bx, by - 1), best, at(bx, by + 1));
+  let s = 0, s2 = 0, n = 0;
+  for (let y = -lim; y <= lim; y++) for (let x = -lim; x <= lim; x++) {
+    if (Math.abs(x - bx) <= 3 && Math.abs(y - by) <= 3) continue;
+    const v = at(x, y); s += v; s2 += v * v; n++;
+  }
+  const mu = s / n, sd = Math.sqrt(Math.max(1e-12, s2 / n - mu * mu));
+  return { dx: fx * img.scale, dy: fy * img.scale, psr: (best - mu) / sd };
+}
+
+/**
+ * Camera position for a time-ordered run of frames. Neighbouring frames look alike
+ * (the canopy changes little in a day), so each frame is matched to the last good
+ * frame before it rather than to a reference months away. Only clear, confirmed
+ * jumps move the position: a jump must have a sharp peak and must also be found when
+ * the next frame is matched, so a single odd frame cannot move the areas.
+ * fieldAt(i) returns shiftField() of frame i. Returns [{dx, dy, psr, weak}] relative to refIndex.
+ */
+export function trackShifts(n, fieldAt, { refIndex = 0, minPsr = 5, jump = 1.5 } = {}) {
+  const out = Array.from({ length: n }, () => ({ dx: 0, dy: 0, psr: 0, weak: true }));
+  if (!n) return out;
+  out[0] = { dx: 0, dy: 0, psr: 99, weak: false };
+  let prev = 0;
+  for (let i = 1; i < n; i++) {
+    const r = phaseShift(fieldAt(prev), fieldAt(i));
+    const base = out[prev];
+    if (r.psr < minPsr) { out[i] = { dx: base.dx, dy: base.dy, psr: r.psr, weak: true }; continue; }
+    let d = [0, 0];
+    if (Math.hypot(r.dx, r.dy) > jump) {
+      const next = i + 1 < n ? phaseShift(fieldAt(prev), fieldAt(i + 1)) : null;
+      const confirmed = !next || (next.psr >= minPsr && Math.hypot(next.dx - r.dx, next.dy - r.dy) < Math.max(1, jump));
+      if (!confirmed) { out[i] = { dx: base.dx, dy: base.dy, psr: r.psr, weak: true }; continue; }
+      d = [r.dx, r.dy];
+    }
+    out[i] = { dx: base.dx + d[0], dy: base.dy + d[1], psr: r.psr, weak: false };
+    prev = i;
+  }
+  const o = out[Math.min(n - 1, Math.max(0, refIndex))];
+  const ox = o.dx, oy = o.dy;
+  for (const s of out) { s.dx = Math.round((s.dx - ox) * 10) / 10; s.dy = Math.round((s.dy - oy) * 10) / 10; s.psr = Math.round(s.psr * 10) / 10; }
+  return out;
+}
+
+/**
+ * Running median over time, so one odd frame cannot move the areas. Frames whose
+ * match was weak (fog, night, a wet lens) take the median of their trusted neighbours.
+ */
+export function smoothShifts(shifts, half = 2, minPsr = 6) {
   const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
-  return shifts.map((s, i) => {
-    const win = shifts.slice(Math.max(0, i - half), i + half + 1);
-    return { ...s, dx: med(win.map((w) => w.dx)), dy: med(win.map((w) => w.dy)) };
+  const trusted = shifts.filter((s) => s.psr == null || s.psr >= minPsr);
+  const base = trusted.length >= 3 ? trusted : shifts;
+  let j = 0;
+  return shifts.map((s) => {
+    while (j < base.length - 1 && base[j + 1].time <= s.time) j++;
+    const win = base.slice(Math.max(0, j - half), j + half + 1);
+    return { ...s, weak: s.psr != null && s.psr < minPsr, dx: med(win.map((w) => w.dx)), dy: med(win.map((w) => w.dy)) };
   });
 }
 
@@ -125,176 +223,11 @@ export function viewSegments(shifts, { tolerance = 2.5, minRun = 5 } = {}) {
     if (prev && seg.ids.length < minRun) { prev.ids.push(...seg.ids); prev.t1 = seg.t1; }
     else merged.push(seg);
   }
+  const byId = new Map(shifts.map((s) => [s.id, s]));
+  const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  for (const m of merged) {
+    m.dx = med(m.ids.map((id) => byId.get(id).dx));
+    m.dy = med(m.ids.map((id) => byId.get(id).dy));
+  }
   return merged;
-}
-
-// ---- stroke-trained pixel classifier ----------------------------------------
-export const CLASS_NAMES = ['Target vegetation', 'Other vegetation', 'Background'];
-
-/**
- * Per-pixel features for the classifier. No pixel position is used, so the
- * model has to tell species apart by colour and texture rather than by where
- * they sit in the frame. Brightness, chromaticity and texture are also taken
- * relative to the frame itself, which keeps labels steady when light changes.
- */
-export function pixelFeatures(rgb, w, h) {
-  const n = w * h;
-  const F = 12;
-  const out = new Float32Array(n * F);
-  const gray = new Float32Array(n);
-  const hist = new Uint32Array(256);
-  let sr = 0, sg = 0, cnt = 0;
-  for (let i = 0, p = 0; i < n; i++, p += 3) {
-    const v = (rgb[p] + rgb[p + 1] + rgb[p + 2]) / 3;
-    gray[i] = v;
-    hist[Math.min(255, v | 0)]++;
-    const t = rgb[p] + rgb[p + 1] + rgb[p + 2];
-    if (t > 30) { sr += rgb[p] / t; sg += rgb[p + 1] / t; cnt++; }
-  }
-  let acc = 0, med = 128;
-  for (let k = 0; k < 256; k++) { acc += hist[k]; if (acc >= n / 2) { med = k || 1; break; } }
-  const mr = cnt ? sr / cnt : 1 / 3, mg = cnt ? sg / cnt : 1 / 3;
-  // integral images of grey and grey^2 for local contrast at two scales
-  const I = new Float64Array((w + 1) * (h + 1)), I2 = new Float64Array((w + 1) * (h + 1));
-  for (let y = 0; y < h; y++) {
-    let rs = 0, rs2 = 0;
-    for (let x = 0; x < w; x++) {
-      const v = gray[y * w + x];
-      rs += v; rs2 += v * v;
-      I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + rs;
-      I2[(y + 1) * (w + 1) + x + 1] = I2[y * (w + 1) + x + 1] + rs2;
-    }
-  }
-  const box = (x, y, r) => {
-    const x0 = Math.max(0, x - r), y0 = Math.max(0, y - r), x1 = Math.min(w, x + r + 1), y1 = Math.min(h, y + r + 1);
-    const a = (y1 * (w + 1) + x1), b = (y0 * (w + 1) + x1), c = (y1 * (w + 1) + x0), d = (y0 * (w + 1) + x0);
-    const k = (x1 - x0) * (y1 - y0);
-    const m = (I[a] - I[b] - I[c] + I[d]) / k;
-    const v = (I2[a] - I2[b] - I2[c] + I2[d]) / k - m * m;
-    return Math.sqrt(Math.max(0, v)) / (m + 8);
-  };
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x, p = i * 3, o = i * F;
-    const r = rgb[p], g = rgb[p + 1], b = rgb[p + 2];
-    const s = r + g + b || 1;
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    let hue = 0;
-    if (mx !== mn) {
-      if (mx === r) hue = ((g - b) / (mx - mn)) % 6;
-      else if (mx === g) hue = (b - r) / (mx - mn) + 2;
-      else hue = (r - g) / (mx - mn) + 4;
-    }
-    hue = (hue * Math.PI) / 3;
-    out[o] = r / s; out[o + 1] = g / s; out[o + 2] = b / s;
-    out[o + 3] = (2 * g - r - b) / s;
-    out[o + 4] = Math.min(3, gray[i] / med);
-    out[o + 5] = g / s - mg;
-    out[o + 6] = r / s - mr;
-    out[o + 7] = mx ? (mx - mn) / mx : 0;
-    out[o + 8] = Math.cos(hue); out[o + 9] = Math.sin(hue);
-    out[o + 10] = box(x, y, 1);
-    out[o + 11] = box(x, y, 3);
-  }
-  return { X: out, F };
-}
-
-/** 3×3 majority vote, so labels follow crowns instead of single noisy pixels. */
-export function smoothLabels(labels, w, h, classes = 3) {
-  const out = new Uint8Array(labels.length);
-  const votes = new Uint8Array(classes);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    votes.fill(0);
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const yy = y + dy, xx = x + dx;
-      if (yy >= 0 && xx >= 0 && yy < h && xx < w) votes[labels[yy * w + xx]]++;
-    }
-    let best = labels[y * w + x];
-    for (let k = 0; k < classes; k++) if (votes[k] > votes[best]) best = k;
-    out[y * w + x] = best;
-  }
-  return out;
-}
-
-/** Tiny two-layer network trained with Adam; small enough to train in a second. */
-export function trainClassifier(samples, labels, F, { hidden = 16, epochs = 300, classes = 3, seed = 3 } = {}) {
-  const rand = mulberry32(seed);
-  const n = labels.length;
-  const mean = new Float32Array(F), sd = new Float32Array(F);
-  for (let i = 0; i < n; i++) for (let f = 0; f < F; f++) mean[f] += samples[i * F + f] / n;
-  for (let i = 0; i < n; i++) for (let f = 0; f < F; f++) sd[f] += (samples[i * F + f] - mean[f]) ** 2 / n;
-  for (let f = 0; f < F; f++) sd[f] = Math.sqrt(sd[f]) || 1;
-  const W1 = Float32Array.from({ length: F * hidden }, () => (rand() - 0.5) * 0.6);
-  const b1 = new Float32Array(hidden);
-  const W2 = Float32Array.from({ length: hidden * classes }, () => (rand() - 0.5) * 0.6);
-  const b2 = new Float32Array(classes);
-  const params = [W1, b1, W2, b2];
-  const m = params.map((p) => new Float32Array(p.length));
-  const v = params.map((p) => new Float32Array(p.length));
-  const lr = 0.02, B1 = 0.9, B2 = 0.999;
-  const xs = new Float32Array(F), hdn = new Float32Array(hidden), out = new Float32Array(classes);
-  // class weights keep a short stroke from being drowned by a long one
-  const counts = new Float32Array(classes);
-  for (const l of labels) counts[l]++;
-  const cw = Array.from(counts, (c) => (c ? n / (classes * c) : 0));
-  for (let ep = 1; ep <= epochs; ep++) {
-    const g = params.map((p) => new Float32Array(p.length));
-    for (let i = 0; i < n; i++) {
-      for (let f = 0; f < F; f++) xs[f] = (samples[i * F + f] - mean[f]) / sd[f];
-      for (let j = 0; j < hidden; j++) {
-        let s = b1[j];
-        for (let f = 0; f < F; f++) s += xs[f] * W1[f * hidden + j];
-        hdn[j] = Math.tanh(s);
-      }
-      let mx = -Infinity;
-      for (let k = 0; k < classes; k++) {
-        let s = b2[k];
-        for (let j = 0; j < hidden; j++) s += hdn[j] * W2[j * classes + k];
-        out[k] = s; if (s > mx) mx = s;
-      }
-      let z = 0;
-      for (let k = 0; k < classes; k++) { out[k] = Math.exp(out[k] - mx); z += out[k]; }
-      const w = cw[labels[i]] / n;
-      for (let k = 0; k < classes; k++) {
-        const d = (out[k] / z - (k === labels[i] ? 1 : 0)) * w;
-        g[3][k] += d;
-        for (let j = 0; j < hidden; j++) g[2][j * classes + k] += d * hdn[j];
-      }
-      for (let j = 0; j < hidden; j++) {
-        let d = 0;
-        for (let k = 0; k < classes; k++) d += ((out[k] / z - (k === labels[i] ? 1 : 0)) * w) * W2[j * classes + k];
-        d *= 1 - hdn[j] * hdn[j];
-        g[1][j] += d;
-        for (let f = 0; f < F; f++) g[0][f * hidden + j] += d * xs[f];
-      }
-    }
-    params.forEach((p, pi) => {
-      for (let q = 0; q < p.length; q++) {
-        m[pi][q] = B1 * m[pi][q] + (1 - B1) * g[pi][q];
-        v[pi][q] = B2 * v[pi][q] + (1 - B2) * g[pi][q] ** 2;
-        p[q] -= (lr * (m[pi][q] / (1 - B1 ** ep))) / (Math.sqrt(v[pi][q] / (1 - B2 ** ep)) + 1e-8);
-      }
-    });
-  }
-  return { W1, b1, W2, b2, mean, sd, F, hidden, classes };
-}
-
-export function classify(model, X, n) {
-  const { W1, b1, W2, b2, mean, sd, F, hidden, classes } = model;
-  const labels = new Uint8Array(n);
-  const hdn = new Float32Array(hidden);
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < hidden; j++) {
-      let s = b1[j];
-      for (let f = 0; f < F; f++) s += ((X[i * F + f] - mean[f]) / sd[f]) * W1[f * hidden + j];
-      hdn[j] = Math.tanh(s);
-    }
-    let best = 0, bv = -Infinity;
-    for (let k = 0; k < classes; k++) {
-      let s = b2[k];
-      for (let j = 0; j < hidden; j++) s += hdn[j] * W2[j * classes + k];
-      if (s > bv) { bv = s; best = k; }
-    }
-    labels[i] = best;
-  }
-  return labels;
 }

@@ -38,16 +38,16 @@
  },
  {
   "id": "almora",
-  "name": "Sitlakhet PhenoMet tower",
-  "region": "Almora, Uttarakhand, India",
-  "lat": 29.61,
-  "lon": 79.55,
-  "elev": 1750,
+  "name": "Shitlakhet PhenoMet tower",
+  "region": "Syahi Devi, Shitlakhet, Almora, Uttarakhand, India",
+  "lat": 29.5766,
+  "lon": 79.5572,
+  "elev": 2179,
   "approx": true,
-  "ecosystem": "Pine–oak forest, central Himalaya",
+  "ecosystem": "Chir pine and banj oak forest, central Himalaya",
   "kind": "forest",
   "since": "2026-02",
-  "about": "A phenology and meteorology tower above mixed chir pine and oak forest, logging air temperature, humidity, PAR, rain, wind and soil moisture at two depths every 30 minutes.",
+  "about": "A phenology and meteorology tower in pine and oak forest near Syahi Devi. The camera view also holds one or two rhododendron trees (Rhododendron arboreum) so their flowering can be followed. The logger records air temperature, humidity, PAR, rain, wind and soil moisture at 25 and 45 cm every 30 minutes.",
   "cameras": [
    {
     "id": "almora",

@@ -112,7 +112,7 @@ dlg.querySelector('form').addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = 'Sending';
   try {
-    await sendForm('PhenoAI Studio feedback', { rating, message: msg, email: f.email.value.trim(), step: STEPS[S.step].label, source: S.source || 'none', userAgent: navigator.userAgent });
+    await sendForm('feedback', 'PhenoAI Studio feedback', { rating, message: msg, email: f.email.value.trim(), step: STEPS[S.step].label, source: S.source || 'none', userAgent: navigator.userAgent });
     dlg.close();
     f.reset();
     toast('Feedback sent. Thank you.');

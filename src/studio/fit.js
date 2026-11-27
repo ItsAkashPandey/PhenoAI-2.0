@@ -265,8 +265,9 @@ export default {
     ui.stage.querySelector('#all').onchange = (e) => { showAll = e.target.checked; drawChart(ui.stage.querySelector('#fit-chart')); };
 
     const s = a.seasons[focus];
-    const dockApi = ui.dock({
-      tabs: [{ id: 'compare', label: 'Compare models', count: Object.keys(s.fits).length }, { id: 'params', label: 'Parameters' }, { id: 'residuals', label: 'Residuals' }],
+    ui.dock({
+      main: 'Chart',
+      tabs: [{ id: 'compare', label: 'Compare models', count: Object.keys(s.fits).length, split: true }, { id: 'params', label: 'Parameters', split: true }, { id: 'residuals', label: 'Residuals', split: true }],
       body: (t, host) => {
         if (t === 'compare') {
           host.innerHTML = compareTable(focus);
@@ -280,6 +281,5 @@ export default {
       },
       actions: `<span class="caption">${esc(s.label)}</span>`,
     });
-    void dockApi;
   },
 };

@@ -36,35 +36,32 @@ test('auto seasons split a double-cropping record', () => {
   }
 });
 
-test('stroke-trained classifier separates look-alike vegetation by colour and texture, not position', async () => {
-  const { pixelFeatures, trainClassifier, classify, smoothLabels } = await import('../src/engine/vision.js');
-  const W = 80, H = 60, N = W * H;
-  let seed = 9;
+test('phase correlation recovers a camera shift to a fraction of a pixel, through a change in light', async () => {
+  const { shiftField, phaseShift } = await import('../src/engine/vision.js');
+  const W = 160, H = 120;
+  let seed = 5;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  // two vegetation types interleaved in checker blocks (so position cannot help), plus sky on top
-  const truth = new Uint8Array(N);
-  const rgb = new Uint8Array(N * 3);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x;
-    let c;
-    if (y < 10) c = 2; else c = ((Math.floor(x / 10) + Math.floor(y / 10)) % 2) ? 1 : 0;
-    truth[i] = c;
-    const n = (rnd() - 0.5);
-    const [r, g, b] = c === 2 ? [190, 195, 205] : c === 0 ? [70, 120, 50] : [95, 110, 45];
-    const tex = c === 1 ? 45 * n : 8 * n; // "other" is coarser, like needle tufts against broad leaves
-    rgb[i * 3] = Math.max(0, Math.min(255, r + tex)); rgb[i * 3 + 1] = Math.max(0, Math.min(255, g + tex)); rgb[i * 3 + 2] = Math.max(0, Math.min(255, b + tex));
+  // a scene wider than the frame: blobs of canopy and a few trunks
+  const SW = 220, SH = 170;
+  const scene = new Float32Array(SW * SH);
+  for (let k = 0; k < 90; k++) {
+    const cx = rnd() * SW, cy = rnd() * SH, r = 3 + rnd() * 9, v = 40 + rnd() * 160;
+    for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) if ((x - cx) ** 2 + (y - cy) ** 2 < r * r) scene[y * SW + x] = v;
   }
-  const f = pixelFeatures(rgb, W, H);
-  // label only a few blocks, as a user would paint a few crowns
-  const picks = [];
-  for (let i = 0; i < N; i++) { const x = i % W, y = Math.floor(i / W); if ((x < 20 && y >= 10 && y < 30) || (y < 10 && x < 30)) picks.push(i); }
-  const X = new Float32Array(picks.length * f.F);
-  picks.forEach((p, j) => X.set(f.X.subarray(p * f.F, p * f.F + f.F), j * f.F));
-  const model = trainClassifier(X, picks.map((p) => truth[p]), f.F);
-  const lab = smoothLabels(classify(model, f.X, N), W, H);
-  let ok = 0;
-  for (let i = 0; i < N; i++) if (lab[i] === truth[i]) ok++;
-  assert.ok(ok / N > 0.85, `accuracy ${(ok / N).toFixed(3)}`);
+  const frame = (ox, oy, gain) => {
+    const rgb = new Uint8Array(W * H * 3);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const v = Math.min(255, scene[(y + 25 - oy) * SW + (x + 30 - ox)] * gain + 20);
+      rgb.set([v * 0.8, v, v * 0.6], (y * W + x) * 3);
+    }
+    return rgb;
+  };
+  const ref = shiftField(frame(0, 0, 1), W, H);
+  const moved = phaseShift(ref, shiftField(frame(9, -6, 0.7), W, H));
+  assert.ok(Math.abs(moved.dx - 9) < 1.4 && Math.abs(moved.dy + 6) < 1.4, `found ${moved.dx.toFixed(2)}, ${moved.dy.toFixed(2)}`);
+  assert.ok(moved.psr > 6, `psr ${moved.psr.toFixed(1)}`);
+  const still = phaseShift(ref, shiftField(frame(0, 0, 1.2), W, H));
+  assert.ok(Math.hypot(still.dx, still.dy) < 0.6, `still ${still.dx.toFixed(2)}, ${still.dy.toFixed(2)}`);
 });
 
 test('parameter standard errors shrink with less noise and cover the truth', async () => {

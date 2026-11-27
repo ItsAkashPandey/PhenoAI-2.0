@@ -1,29 +1,40 @@
 // Decodes images off the main thread, keeps small thumbnails and answers
-// measurement, registration and classification requests against them.
+// measurement, registration and segmentation requests against them.
 
 import { readExif } from './exif.js';
-import { quality, rasterPolygon, autoRois, decodeMask, encodeMask, vegetationMask, kmeansRegions, suggestRegions, majority } from './pixels.js';
-import { decodeNdviImage, edgeMap, registerShift, pixelFeatures, trainClassifier, classify, smoothLabels } from './vision.js';
+import { quality, rasterPolygon, autoRois, decodeMask, encodeMask, vegetationMask, kmeansRegions, suggestRegions } from './pixels.js';
+import { decodeNdviImage, shiftField, trackShifts } from './vision.js';
 
 const store = new Map(); // id -> { rgb, w, h, type, ndvi? }
 const shifts = new Map(); // id -> { dx, dy } in thumbnail pixels
 const maskCache = new Map();
 let width = 160;
 
-async function decode(blob, w) {
+// `thumb` (a width in pixels) also returns a small WebP of the frame, made from the same
+// decode, so previews never have to fetch or decode the full-size image again.
+async function decode(blob, w, thumb = 0) {
   let bmp;
-  try { bmp = await createImageBitmap(blob, { resizeWidth: w, resizeQuality: 'medium' }); }
+  const first = Math.max(w, thumb);
+  try { bmp = await createImageBitmap(blob, { resizeWidth: first, resizeQuality: 'medium' }); }
   catch { bmp = await createImageBitmap(blob); }
+  let src = bmp, thumbBlob = null;
+  if (thumb) {
+    const th = Math.max(1, Math.round((bmp.height / bmp.width) * thumb));
+    const tc = new OffscreenCanvas(thumb, th);
+    tc.getContext('2d').drawImage(bmp, 0, 0, thumb, th);
+    try { thumbBlob = await tc.convertToBlob({ type: 'image/webp', quality: 0.8 }); } catch { thumbBlob = null; }
+    src = tc;
+  }
   const h = Math.max(1, Math.round((bmp.height / bmp.width) * w));
   const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bmp, 0, 0, w, h);
+  ctx.drawImage(src, 0, 0, w, h);
   const natural = [bmp.width, bmp.height];
   bmp.close?.();
   const rgba = ctx.getImageData(0, 0, w, h).data;
   const rgb = new Uint8Array(w * h * 3);
   for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) { rgb[j] = rgba[i]; rgb[j + 1] = rgba[i + 1]; rgb[j + 2] = rgba[i + 2]; }
-  return { rgb, w, h, natural };
+  return { rgb, w, h, natural, thumb: thumbBlob };
 }
 
 function baseMask(roi, w, h) {
@@ -113,13 +124,16 @@ self.onmessage = async (e) => {
             }
             img = { ...img, rgb: img.rgb.slice(0, width * h * 3), h, ndvi: vals };
           }
+          img.thumb = (await decode(blob, 8, 320)).thumb;
         } else {
-          img = await decode(blob, width);
+          img = await decode(blob, width, 320);
         }
         img.type = item.type;
+        const thumb = img.thumb;
+        delete img.thumb;
         store.set(item.id, img);
         batch.push({
-          id: item.id, w: img.w, h: img.h, natural: img.natural,
+          id: item.id, w: img.w, h: img.h, natural: img.natural, thumb,
           exifTime: exif?.time ?? null, gps: exif?.lat != null ? [exif.lat, exif.lon] : null,
           quality: quality(img.rgb, img.w, img.h), whole: channelMeans(img, null), ndviDecoded: item.type === 'NDVI' ? !!img.ndvi : undefined,
         });
@@ -157,25 +171,29 @@ self.onmessage = async (e) => {
   if (msg.type === 'register') {
     const ref = store.get(msg.refId);
     if (!ref) return self.postMessage({ type: 'registered', token: msg.token, error: 'Reference not loaded.' });
-    const refE = edgeMap(ref.rgb, ref.w, ref.h);
-    const out = [];
-    let k = 0;
-    for (const id of msg.ids) {
-      const img = store.get(id);
-      if (!img || img.w !== ref.w || img.h !== ref.h) continue;
-      const r = registerShift(refE, edgeMap(img.rgb, img.w, img.h), 6);
-      // edge maps are half resolution, so shifts double on the thumbnail
-      shifts.set(id, { dx: r.dx * 2, dy: r.dy * 2 });
-      out.push({ id, dx: r.dx * 2, dy: r.dy * 2, score: r.score });
-      if (++k % 40 === 0) self.postMessage({ type: 'register-progress', token: msg.token, done: k, total: msg.ids.length });
-    }
+    const ids = msg.ids.filter((id) => { const im = store.get(id); return im && im.w === ref.w && im.h === ref.h; });
+    const cache = new Map();
+    let done = 0;
+    const fieldAt = (i) => {
+      if (!cache.has(i)) {
+        const im = store.get(ids[i]);
+        cache.set(i, shiftField(im.rgb, im.w, im.h));
+        if (cache.size > 4) cache.delete(cache.keys().next().value);
+        if (++done % 40 === 0) self.postMessage({ type: 'register-progress', token: msg.token, done, total: ids.length });
+      }
+      return cache.get(i);
+    };
+    const track = trackShifts(ids.length, fieldAt, { refIndex: Math.max(0, ids.indexOf(msg.refId)) });
+    const out = ids.map((id, i) => ({ id, ...track[i] }));
+    shifts.clear();
+    for (const s of out) shifts.set(s.id, { dx: Math.round(s.dx), dy: Math.round(s.dy) });
     self.postMessage({ type: 'registered', token: msg.token, shifts: out, w: ref.w, h: ref.h });
     return;
   }
 
   if (msg.type === 'set-shifts') {
     shifts.clear();
-    for (const s of msg.shifts) shifts.set(s.id, { dx: s.dx, dy: s.dy });
+    for (const s of msg.shifts) shifts.set(s.id, { dx: Math.round(s.dx), dy: Math.round(s.dy) });
     self.postMessage({ type: 'set-shifts', token: msg.token });
     return;
   }
@@ -193,9 +211,8 @@ self.onmessage = async (e) => {
   }
 
   if (msg.type === 'segment') {
-    // PhenoAI's two steps in the browser: a vegetation (or target species) mask, then
-    // k-means regions inside it. Runs on a sharper copy of the reference frame.
-    const post = (done, total, label) => self.postMessage({ type: 'segment-progress', token: msg.token, done, total, label });
+    // PhenoAI's two steps: a vegetation mask (Segment Anything clicks, or excess green),
+    // then k-means regions inside it, on a sharper copy of the reference frame.
     let ref;
     try {
       const blob = msg.src instanceof Blob ? msg.src : await (await fetch(msg.src)).blob();
@@ -204,66 +221,17 @@ self.onmessage = async (e) => {
       return self.postMessage({ type: 'segmented', token: msg.token, error: `Reference frame not readable: ${err?.message || err}` });
     }
     const { w, h } = ref;
-    let mask, classMap = null;
-    post(1, 4, 'Finding vegetation');
-    if (msg.method === 'trained') {
-      const feats = pixelFeatures(ref.rgb, w, h);
-      const uniq = new Map();
-      for (const s of msg.strokes) {
-        const rad = Math.max(1, s.radius * w);
-        for (const [nx, ny] of s.points) {
-          const cx = nx * w, cy = ny * h;
-          for (let y = Math.floor(cy - rad); y <= cy + rad; y++) for (let x = Math.floor(cx - rad); x <= cx + rad; x++) {
-            if (x < 0 || y < 0 || x >= w || y >= h || (x - cx) ** 2 + (y - cy) ** 2 > rad * rad) continue;
-            uniq.set(y * w + x, s.cls);
-          }
-        }
-      }
-      let idx = [...uniq.keys()];
-      if (idx.length > 6000) idx = idx.filter((_, i) => i % Math.ceil(idx.length / 6000) === 0);
-      const lab = idx.map((i) => uniq.get(i));
-      if (new Set(lab).size < 2) return self.postMessage({ type: 'segmented', token: msg.token, error: 'Paint at least two classes: the target and the background.' });
-      const F = feats.F;
-      const X = new Float32Array(idx.length * F);
-      idx.forEach((p, j) => X.set(feats.X.subarray(p * F, p * F + F), j * F));
-      post(2, 4, 'Training the pixel classifier');
-      const model = trainClassifier(X, lab, F);
-      classMap = smoothLabels(classify(model, feats.X, w * h), w, h);
-      mask = new Uint8Array(w * h);
-      for (let i = 0; i < w * h; i++) mask[i] = classMap[i] === 0 ? 1 : 0;
-      // keep only pixels that stay target through the green season (mixed pixels drop out)
-      const frames = (msg.frameIds || []).map((id) => [id, store.get(id)]).filter(([, im]) => im);
-      if (msg.stability > 0 && frames.length >= 4) {
-        const sw = frames[0][1].w, sh = frames[0][1].h;
-        const freq = new Uint16Array(sw * sh);
-        let k = 0;
-        for (const [id, im] of frames) {
-          if (im.w !== sw || im.h !== sh) continue;
-          const lbl = smoothLabels(classify(model, pixelFeatures(im.rgb, sw, sh).X, sw * sh), sw, sh);
-          const s = msg.follow ? shifts.get(id) : null;
-          for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
-            const sx = s ? x + s.dx : x, sy = s ? y + s.dy : y;
-            if (sx < 0 || sy < 0 || sx >= sw || sy >= sh) continue;
-            if (lbl[sy * sw + sx] === 0) freq[y * sw + x]++;
-          }
-          if (++k % 8 === 0) post(2 + k / frames.length, 4, `Checking ${k} of ${frames.length} green-season frames`);
-        }
-        const need = Math.ceil(frames.length * msg.stability);
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-          const f = freq[Math.min(sh - 1, Math.floor((y / h) * sh)) * sw + Math.min(sw - 1, Math.floor((x / w) * sw))];
-          if (f < need) mask[y * w + x] = 0;
-        }
-        mask = majority(mask, w, h);
-      }
-    } else {
-      mask = vegetationMask(ref.rgb, w, h).mask;
-    }
-    post(3, 4, `Splitting into ${msg.k} regions`);
-    const { labels, clusters } = kmeansRegions(mask, ref.rgb, w, h, msg.k || 5, { colourWeight: msg.colourWeight ?? 0.25 });
+    let mask;
+    if (msg.mask) mask = msg.maskW === w && msg.maskH === h ? msg.mask : resample(msg.mask, msg.maskW, msg.maskH, w, h);
+    else mask = vegetationMask(ref.rgb, w, h).mask;
     const share = mask.reduce((a, b) => a + b, 0) / (w * h);
+    if (msg.maskOnly) {
+      return self.postMessage({ type: 'segmented', token: msg.token, w, h, share, mask }, [mask.buffer]);
+    }
+    const { labels, clusters } = kmeansRegions(mask, ref.rgb, w, h, msg.k || 5, { colourWeight: msg.colourWeight ?? 0.25 });
     self.postMessage({
-      type: 'segmented', token: msg.token, w, h, share, labels, classMap, clusters, suggested: suggestRegions(clusters, msg.k || 5),
-    }, [labels.buffer, ...(classMap ? [classMap.buffer] : [])]);
+      type: 'segmented', token: msg.token, w, h, share, labels, clusters, suggested: suggestRegions(clusters, msg.k || 5),
+    }, [labels.buffer]);
     return;
   }
 };

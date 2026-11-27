@@ -345,6 +345,7 @@ export default {
     ch.update({ series, markers, xDomain: [t0, t1], y2Label: layer?.name, spans: a.seasons.map((s) => ({ t0: s.t0, t1: s.t1, label: s.label })) });
 
     ui.dock({
+      main: 'Chart',
       tabs: [{ id: 'dates', label: 'All phenophases' }, ...(corr ? [{ id: 'lag', label: 'Lag correlation' }] : [])],
       body: (t, host) => {
         if (t === 'dates') { host.innerHTML = sheet(list); return; }

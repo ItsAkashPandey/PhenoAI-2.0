@@ -1,0 +1,41 @@
+rules_version = '2';
+
+// PhenoAI 2.0: who may read and write what.
+// - Anyone may send a form (contact, camera, feedback); only admins read the inbox.
+// - Each signed-in person reads and edits only their own profile; admins read all.
+// - Admins are listed in /admins/{uid}, added by hand in the Firebase console.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function shortString(v, n) { return v is string && v.size() <= n; }
+
+    match /admins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /profiles/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'email', 'photo', 'affiliation', 'position', 'country', 'dob', 'address', 'phone', 'interests', 'consent', 'provider', 'createdAt', 'updatedAt'])
+        && request.resource.data.consent == true
+        && request.resource.data.email == request.auth.token.email
+        && shortString(request.resource.data.name, 200);
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /submissions/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['type', 'subject', 'fields', 'name', 'email', 'uid', 'createdAt', 'status', 'page'])
+        && request.resource.data.type in ['contact', 'camera', 'feedback']
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.fields is map && request.resource.data.fields.size() <= 40
+        && shortString(request.resource.data.subject, 200)
+        && shortString(request.resource.data.email, 200)
+        && (!('uid' in request.resource.data) || (signedIn() && request.resource.data.uid == request.auth.uid));
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+  }
+}

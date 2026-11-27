@@ -17,7 +17,7 @@ function snap() {
     edits: JSON.stringify(S.edits),
     chosen: JSON.stringify(S.analysis?.seasons?.map((s) => s.chosen ?? null) ?? null),
     site: JSON.stringify(S.site),
-    seg: JSON.stringify(S.seg ? { strokes: S.seg.strokes, picked: S.seg.picked } : null),
+    seg: JSON.stringify(S.seg ? { points: S.seg.points, picked: S.seg.picked } : null),
   };
 }
 

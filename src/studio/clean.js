@@ -125,7 +125,7 @@ export default {
 
     const rgb = items.filter((i) => i.whole && (i.type === 'RGB' || i.type === 'Color') && !i.outside);
     ui.stage.innerHTML = `<div class="stage-pad">
-      <div class="sheet"><div class="sheet-top"><h2>Greenness of every frame</h2><span class="caption">Whole-image GCC. Removed frames are red rings. Drag to zoom.</span></div>
+      <div class="sheet"><div class="sheet-top"><h2>Greenness of every frame</h2><span class="caption">Whole-image GCC. Removed frames are red rings. Hover a dot to see the frame, drag to zoom.</span></div>
         <div class="clean-view"><div id="qc-chart"></div><figure class="peek" id="peek" hidden><img alt=""><figcaption class="mono"></figcaption></figure></div></div>
     </div>`;
     const ch = new TimeChart(ui.stage.querySelector('#qc-chart'), { height: 360, yLabel: 'GCC, whole image' });
@@ -133,30 +133,50 @@ export default {
       { id: 'kept', label: 'Kept', kind: 'dots', r: 2.6, color: '#0f6b3a', opacity: 0.85, points: rgb.filter((i) => !i.excluded).map((i) => ({ t: i.time, v: gccOf(i), id: i.id })), primary: true },
       { id: 'out', label: 'Removed', kind: 'dots', r: 3, hollow: true, color: '#c2410c', points: rgb.filter((i) => i.excluded).map((i) => ({ t: i.time, v: gccOf(i), id: i.id })) },
     ] });
+    // a small preview that rides next to the pointer, on the side away from the dots it would cover
+    const view = ui.stage.querySelector('.clean-view');
     const peek = ui.stage.querySelector('#peek');
     const byTime = rgb.slice().sort((a, b) => a.time - b.time);
+    const pos = { x: 0, y: 0, tx: 0, ty: 0, raf: 0, shown: false };
+    const place = () => {
+      pos.raf = 0;
+      const W = view.clientWidth, H = view.clientHeight, pw = peek.offsetWidth || 176, ph = peek.offsetHeight || 150;
+      let x = pos.x + 20, y = pos.y + 20;
+      if (x + pw > W - 4) x = pos.x - pw - 20;
+      if (y + ph > H - 4) y = Math.max(4, pos.y - ph - 20);
+      if (!pos.shown) { pos.tx = x; pos.ty = y; } else { pos.tx += (x - pos.tx) * 0.55; pos.ty += (y - pos.ty) * 0.55; }
+      peek.style.transform = `translate3d(${pos.tx}px, ${pos.ty}px, 0)`;
+      if (Math.abs(x - pos.tx) > 0.5 || Math.abs(y - pos.ty) > 0.5) pos.raf = requestAnimationFrame(place);
+    };
+    view.addEventListener('pointermove', (e) => {
+      const r = view.getBoundingClientRect();
+      pos.x = e.clientX - r.left; pos.y = e.clientY - r.top;
+      if (!pos.raf && !peek.hidden) pos.raf = requestAnimationFrame(place);
+    });
+    view.addEventListener('pointerleave', () => { peek.hidden = true; pos.shown = false; });
     ch.on('hover', (t) => {
-      if (t == null) { peek.hidden = true; return; }
+      if (t == null) { peek.hidden = true; pos.shown = false; return; }
       let best = null, bd = Infinity;
       for (const it of byTime) { const d = Math.abs(it.time - t); if (d < bd) { bd = d; best = it; } }
-      if (!best || bd > 3) { peek.hidden = true; return; }
+      if (!best || bd > 3) { peek.hidden = true; pos.shown = false; return; }
       if (preview !== best.id) {
         preview = best.id;
         peek.querySelector('img').src = thumbUrl(best);
-        peek.querySelector('figcaption').textContent = `${fmt.stamp(best.time)}${best.flags?.length ? `  ${best.flags.join(', ')}` : ''}${best.excluded ? '  removed' : ''}`;
+        peek.querySelector('figcaption').textContent = `${fmt.stamp(best.time)}${best.flags?.length ? `, ${best.flags.join(', ')}` : ''}${best.excluded ? ', removed' : ''}`;
       }
-      peek.hidden = false;
+      if (peek.hidden) { peek.hidden = false; place(); pos.shown = true; }
     });
 
     const all = items.filter((i) => !i.outside).sort((a, b) => a.time - b.time);
     ui.dock({
+      main: 'Chart',
       tabs: [{ id: 'flagged', label: 'Flagged', count: flagged.length }, { id: 'all', label: 'All frames', count: all.length }],
       body: (tab, host) => {
         const list = tab === 'flagged' ? flagged : all;
         if (!list.length) { host.innerHTML = '<p class="body">No frames flagged. Every frame in the time window is kept.</p>'; return; }
         host.style.padding = '0';
         const box = document.createElement('div');
-        box.style.cssText = 'height:100%;overflow:auto;padding:16px';
+        box.style.cssText = 'height:100%;overflow:auto;padding:16px clamp(16px, 2.4vw, 32px)';
         host.append(box);
         virtualGrid(box, list, tile, { min: 140, ratio: 0.75 });
         box.addEventListener('click', (e) => { const b = e.target.closest('.thumb'); if (b) toggle(b.dataset.id); });

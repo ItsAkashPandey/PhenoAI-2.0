@@ -14,7 +14,7 @@ Browser version of [PhenoAI](https://github.com/ItsAkashPandey/phenoAI-package)
 |---|---|
 | Load | Stream a PhenoAI station archive by date range, drop a folder of your own frames, or open a daily series. Camera, image type (RGB, IR, NDVI, Color) and capture time come from the file name, EXIF as a fallback; frames from one capture are paired. |
 | Clean | Dark, overexposed, blurred, foggy and snowy frames flagged against the camera's own medians, or with the PhenoAI paper thresholds. Any frame can be kept or removed by hand. |
-| Area | Polygons and rectangles with handles, or the PhenoAI segmentation: a vegetation mask (excess green and Otsu, or a classifier trained on painted examples with a season-stability filter), k-means regions (k = 5 for forest, 20 for crops) and region picking with central suggestions. White panel, camera-shift tracking. |
+| Area | Rectangles and polygons with handles, or segmentation in two steps: click the plants to include and the background or other species to exclude, and Segment Anything 2.1 (Hiera tiny, run in the browser with transformers.js on WebGPU or WebAssembly) outlines them; excess green with Otsu is the fallback. The mask is then split into k-means regions (k = 5 for forest, 20 for crops) and the central ones are suggested. White panel. Camera shifts are found by phase correlation between neighbouring frames and checked against the reference with a swipe or flicker view. |
 | Extract | GCC, RCC, BCC, ExG, GRVI, VCI, RGBVI, camera NDVI and decoded NDVI, raw and panel calibrated; daily 5th to 95th percentiles; optional 3, 5 or 15 day moving mean; Excel and CSV. |
 | Fit | Seven models ranked by AICc, automatic seasons for double cropping and cross-year seasons, parameter sliders with standard errors and intervals, residuals. |
 | Phenology | Every phenophase with bootstrap intervals; ERA5, NASA POWER and MODIS (NDVI, EVI, GPP, LAI, FPAR, LST, ET) beside the curve with lag correlation; nearest AmeriFlux and PhenoCam sites. |
@@ -52,8 +52,11 @@ Photos are served as AVIF with WebP fallback (`tools/convert_images.py`). The 3D
 icons are rendered once with three.js (`tools/icons/`) and shipped as small images.
 Add `?perf` to any page address to see LCP, CLS and INP measured in your browser.
 
-Forms post to the inbox set in `src/config.js` through FormSubmit; the first
-submission sends a one-time confirmation mail to that address.
+Sign-in (Google or email) and the admin inbox at `/admin/` use Firebase
+Authentication and Cloud Firestore. Setup, security rules and how to add an
+administrator are in `infra/firebase/`. Every form also sends an email copy through
+FormSubmit to the address in `src/config.js`, once that inbox has confirmed the
+first mail.
 
 ## Cite
 

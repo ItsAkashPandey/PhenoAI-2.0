@@ -1,11 +1,11 @@
-// The Studio frame: step bar, inspector (left), stage (centre) and dock (bottom).
+// The Studio frame: step bar, inspector (left) and stage (right) with switchable views.
 // Steps only describe what goes where; this module owns layout, tabs, resizing
 // and the direction-aware transitions between steps and tabs.
 
 import { esc, enhance, I } from '../shell.js';
 
 const LS = 'phenoai-studio-layout';
-const layout = { insp: 360, dock: 260, dockOpen: true, ...(JSON.parse(localStorage.getItem(LS) || '{}')) };
+const layout = { insp: 360, ...(JSON.parse(localStorage.getItem(LS) || '{}')) };
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(layout)); } catch { /* private mode */ } };
 const tabMemory = new Map(); // `${stepId}:${area}` -> tab id
 
@@ -17,26 +17,18 @@ export function initFrame() {
     root: document.querySelector('#studio'),
     insp: document.querySelector('#insp'),
     stage: document.querySelector('#stage'),
-    dock: document.querySelector('#dock'),
     rzInsp: document.querySelector('#rz-insp'),
-    rzDock: document.querySelector('#rz-dock'),
   };
   applyLayout();
   resizer(els.rzInsp, {
     axis: 'x', min: 280, max: () => Math.min(600, innerWidth * 0.45), get: () => layout.insp,
     set: (v) => { layout.insp = v; applyLayout(); }, reset: () => { layout.insp = 360; applyLayout(); save(); }, done: save,
   });
-  resizer(els.rzDock, {
-    axis: 'y', invert: true, min: 120, max: () => Math.max(200, els.root.clientHeight * 0.7), get: () => layout.dock,
-    set: (v) => { layout.dock = v; layout.dockOpen = true; applyLayout(); }, reset: () => { layout.dock = 260; applyLayout(); save(); }, done: save,
-  });
   addEventListener('resize', () => applyLayout());
 }
 
 function applyLayout() {
   els.root.style.setProperty('--insp-w', `${layout.insp}px`);
-  els.root.style.setProperty('--dock-h', `${layout.dockOpen ? layout.dock : 44}px`);
-  els.root.classList.toggle('dock-closed', !layout.dockOpen);
 }
 
 /** Drag handle with rubber-band resistance past its limits and a spring back on release. */
@@ -99,13 +91,14 @@ function slide(el, dir) {
 export function beginStep(stepId, index) {
   const dir = current.stepId === stepId ? 0 : Math.sign(index - current.index);
   current = { stepId, index };
-  els.stage.replaceChildren();
   els.stage.className = 'stage';
-  els.stage.scrollTop = 0;
-  slide(els.stage, dir);
+  els.stage.innerHTML = '<div class="views" hidden></div><div class="stage-scroll"><div class="view-main"></div><div class="view-alt" hidden></div></div>';
+  const main = els.stage.querySelector('.view-main');
+  slide(main, dir);
   return {
     dir,
-    stage: els.stage,
+    stage: main,
+    setDark: (on) => els.stage.classList.toggle('on-stage', on),
     panel: (spec) => panel(spec, dir),
     dock: (spec) => dock(spec),
   };
@@ -174,51 +167,60 @@ function panel(spec, dir) {
   };
 }
 
-/** Dock. spec: { tabs:[{id,label,count}], tab, body(tabId, host), actions: html } or null to hide. */
+/**
+ * Stage views. The old bottom dock is gone: tables, frame grids and residuals open as
+ * views of the stage, switched from a bar at its top, so images and charts keep the
+ * full height. spec: { main: 'Chart', tabs:[{id,label,count,split}], tab, body(tabId, host), actions } or null.
+ * A view with `split: true` keeps the main content above it (for sliders that move the chart).
+ */
 function dock(spec) {
-  if (!spec) {
-    els.root.classList.add('no-dock');
-    els.dock.replaceChildren();
-    return null;
-  }
-  els.root.classList.remove('no-dock');
-  const tabs = spec.tabs;
-  let active = spec.tab || remembered('dock', tabs);
-  els.dock.innerHTML = `
-    <div class="dock-head">
-      <div class="tabs dock-tabs" role="tablist" aria-label="Results">${tabs.map((t) => `<button type="button" role="tab" aria-selected="${t.id === active}" data-tab="${t.id}">${esc(t.label)}${t.count != null ? `<span class="count">${t.count}</span>` : ''}</button>`).join('')}</div>
-      <div class="dock-actions">${spec.actions || ''}<button class="icon-btn dock-toggle" type="button" aria-expanded="${layout.dockOpen}" data-tip="${layout.dockOpen ? 'Collapse panel' : 'Expand panel'}" aria-label="${layout.dockOpen ? 'Collapse' : 'Expand'} results panel">${layout.dockOpen ? I.minus : I.plus}</button></div>
-    </div>
-    <div class="dock-body" role="tabpanel"></div>`;
-  const body = els.dock.querySelector('.dock-body');
+  const bar = els.stage.querySelector('.views');
+  const main = els.stage.querySelector('.view-main');
+  const alt = els.stage.querySelector('.view-alt');
+  if (!spec) { bar.hidden = true; bar.replaceChildren(); alt.hidden = true; main.hidden = false; return null; }
+  const tabs = [{ id: 'main', label: spec.main || 'Overview' }, ...spec.tabs];
+  let active = spec.tab || remembered('view', tabs, 'main');
+  bar.hidden = false;
+  bar.innerHTML = `<div class="tabs view-tabs" role="tablist" aria-label="Views">${tabs.map((t) => `<button type="button" role="tab" aria-selected="${t.id === active}" data-tab="${t.id}">${esc(t.label)}${t.count != null ? `<span class="count">${t.count}</span>` : ''}</button>`).join('')}</div>
+    <div class="view-actions">${spec.actions || ''}</div>`;
   const draw = (d) => {
-    body.replaceChildren();
-    spec.body(active, body);
-    enhance(body);
-    slide(body, d);
+    const t = tabs.find((x) => x.id === active) || tabs[0];
+    const split = !!t.split;
+    els.stage.classList.toggle('split', split);
+    main.hidden = active !== 'main' && !split;
+    alt.hidden = active === 'main';
+    alt.replaceChildren();
+    if (active !== 'main') { spec.body(active, alt); enhance(alt); }
+    slide(active === 'main' ? main : alt, d);
+    if (!split) els.stage.querySelector('.stage-scroll').scrollTop = 0;
+    dispatchEvent(new Event('resize'));
   };
-  els.dock.querySelector('.dock-tabs').addEventListener('click', (e) => {
+  bar.querySelector('.view-tabs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-tab]');
-    if (!b) return;
-    if (!layout.dockOpen) { layout.dockOpen = true; applyLayout(); save(); syncToggle(); }
-    if (b.dataset.tab === active) return;
+    if (!b || b.dataset.tab === active) return;
     const from = tabs.findIndex((t) => t.id === active);
     active = b.dataset.tab;
-    tabMemory.set(`${current.stepId}:dock`, active);
-    els.dock.querySelectorAll('.dock-tabs [data-tab]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
-    enhance(els.dock);
+    tabMemory.set(`${current.stepId}:view`, active);
+    bar.querySelectorAll('.view-tabs [data-tab]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    enhance(bar);
     draw(Math.sign(tabs.findIndex((t) => t.id === active) - from));
   });
-  const syncToggle = () => {
-    const t = els.dock.querySelector('.dock-toggle');
-    t.setAttribute('aria-expanded', String(layout.dockOpen));
-    t.dataset.tip = layout.dockOpen ? 'Collapse panel' : 'Expand panel';
-    t.innerHTML = layout.dockOpen ? I.minus : I.plus;
+  bar.querySelector('.view-tabs').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const list = [...bar.querySelectorAll('.view-tabs [data-tab]')];
+    const i = list.findIndex((x) => x.dataset.tab === active);
+    const n = list[(i + (e.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length];
+    n.focus(); n.click();
+  });
+  enhance(bar);
+  if (active !== 'main') draw(0);
+  return {
+    body: alt,
+    tab: () => active,
+    redraw: () => { if (active !== 'main') draw(0); },
+    show: (id) => bar.querySelector(`.view-tabs [data-tab="${id}"]`)?.click(),
+    setCount: (id, n) => { const c = bar.querySelector(`[data-tab="${id}"] .count`); if (c) c.textContent = n; },
   };
-  els.dock.querySelector('.dock-toggle').addEventListener('click', () => { layout.dockOpen = !layout.dockOpen; applyLayout(); save(); syncToggle(); });
-  enhance(els.dock);
-  draw(0);
-  return { body, tab: () => active, redraw: () => draw(0) };
 }
 
 /** Put a primary action into the inspector footer, after the Back button. */

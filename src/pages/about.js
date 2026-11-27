@@ -34,7 +34,7 @@ form.addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = 'Sending';
   try {
-    await sendForm(`PhenoAI: ${form.topic.value}`, Object.fromEntries(new FormData(form).entries()));
+    await sendForm('contact', `PhenoAI: ${form.topic.value}`, Object.fromEntries(new FormData(form).entries()));
     form.reset();
     status.textContent = 'Message sent.';
   } catch (ex) {

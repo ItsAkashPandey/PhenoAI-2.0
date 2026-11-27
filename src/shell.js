@@ -1,11 +1,12 @@
 import './styles/base.css';
 import { asset, CONFIG } from './config.js';
 import { I } from './icons.js';
+import { backendReady, submit } from './backend.js';
 
 export { I };
 
-/** A leaf whose midrib is the season curve: green-up, peak, senescence. */
-export const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2.5 16C6.8 16 8.2 6.6 12.8 6.2c2-.17 4.4-.17 6.4 0C23.8 6.6 25.2 16 29.5 16c-4.3 0-5.7 9.4-10.3 9.8-2 .17-4.4.17-6.4 0C8.2 25.4 6.8 16 2.5 16Z" fill="#0f6b3a"/><path d="M5 19.4c3 0 4.4-.3 5.6-3.4 1.3-3.4 2-6.2 5.4-6.2s4.1 2.8 5.4 6.2c1.2 3.1 2.6 3.4 5.6 3.4" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+/** A camera lens that holds one season: the green-up, peak and senescence of a fitted curve. */
+export const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#0f6b3a"/><circle cx="16" cy="16" r="10.2" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M8.6 19.6c2.6 0 3.3-.4 4.4-3.3 1-2.6 1.6-4.3 3-4.3s2 1.7 3 4.3c1.1 2.9 1.8 3.3 4.4 3.3" fill="none" stroke="#9fe0b6" stroke-width="2.2" stroke-linecap="round"/><circle cx="24.6" cy="7.4" r="1.6" fill="#fff"/></svg>`;
 
 const LINKS = [
   ['studio/', 'Studio'],
@@ -29,6 +30,7 @@ export function mountShell({ page, dark = false } = {}) {
     <nav class="nav-links" aria-label="Main">${LINKS.map(([h, l]) => `<a href="${asset(h)}"${here(h)}>${l}</a>`).join('')}</nav>
     <div class="nav-cta">
       <a class="icon-btn hide-sm" href="${CONFIG.repo}" aria-label="Source code on GitHub" data-tip="Source code" rel="noopener">${I.github}</a>
+      <a class="btn sm plain hide-sm nav-account" href="${asset('account/')}"${here('account/')}>Sign in</a>
       ${page === 'studio/' ? '' : `<a class="btn sm accent hide-sm" href="${asset('studio/')}">Open Studio</a>`}
       <button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="menu-sheet" aria-label="Open menu"><span class="bars"><i></i><i></i></span></button>
     </div>`;
@@ -41,6 +43,7 @@ export function mountShell({ page, dark = false } = {}) {
   sheet.setAttribute('aria-modal', 'true');
   sheet.setAttribute('aria-label', 'Menu');
   sheet.innerHTML = `<a href="${asset('')}">Home</a>${LINKS.map(([h, l]) => `<a href="${asset(h)}"${here(h)}>${l}</a>`).join('')}
+    <a class="nav-account" href="${asset('account/')}"${here('account/')}>Sign in</a>
     <a class="btn lg accent" href="${asset('studio/')}">Open Studio</a>`;
   nav.after(sheet);
   const btn = nav.querySelector('.menu-btn');
@@ -54,6 +57,13 @@ export function mountShell({ page, dark = false } = {}) {
   btn.addEventListener('click', () => setOpen(!sheet.classList.contains('open')));
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet.classList.contains('open')) { setOpen(false); btn.focus(); } });
   enhance(document);
+  if (backendReady()) {
+    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 600));
+    idle(async () => {
+      const { onUser } = await import('./backend.js');
+      onUser((u) => document.querySelectorAll('.nav-account').forEach((a) => { a.textContent = u ? (u.displayName?.split(' ')[0] || 'Account') : 'Sign in'; }));
+    });
+  }
   return nav;
 }
 
@@ -239,8 +249,8 @@ export async function fetchWithTimeout(url, { timeout = 20000, ...opts } = {}) {
   }
 }
 
-/** Form delivery shared by the contact, feedback and camera forms. */
-export async function sendForm(subject, fields) {
+/** Email copy of a form through FormSubmit; works once the inbox owner has activated it. */
+async function emailForm(subject, fields) {
   const res = await fetchWithTimeout(CONFIG.formEndpoint, {
     timeout: 15000,
     method: 'POST',
@@ -250,4 +260,16 @@ export async function sendForm(subject, fields) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || String(data.success) !== 'true') throw new Error(data.message || `The form service answered ${res.status}.`);
   return data;
+}
+
+/**
+ * Contact, feedback and camera forms. With sign-in set up, the form is stored in the
+ * admin inbox and an email copy is tried as well; either one reaching us is success.
+ */
+export async function sendForm(type, subject, fields) {
+  const jobs = [emailForm(subject, fields)];
+  if (backendReady()) jobs.unshift(submit(type, subject, fields));
+  const res = await Promise.allSettled(jobs);
+  if (res.some((r) => r.status === 'fulfilled')) return;
+  throw res[0].reason;
 }

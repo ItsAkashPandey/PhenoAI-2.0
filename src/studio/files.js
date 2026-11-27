@@ -33,6 +33,7 @@ on('items', (m) => {
     if (!it) continue;
     if (r.error) { it.error = r.error; it.excluded = true; continue; }
     Object.assign(it, { w: r.w, h: r.h, natural: r.natural, quality: r.quality, whole: r.whole, gps: r.gps, ndviDecoded: r.ndviDecoded });
+    if (r.thumb) it.thumb = URL.createObjectURL(r.thumb);
     if (it.time == null && r.exifTime != null) { it.time = r.exifTime; it.timeSource = 'EXIF'; }
     if (r.gps && S.site.lat == null) { S.site.lat = r.gps[0]; S.site.lon = r.gps[1]; }
   }
@@ -232,7 +233,12 @@ async function handleFiles(entries) {
   throw new Error('Use JPEG, PNG or WebP images, or a CSV or .dat file.');
 }
 
+/** Small WebP made by the worker; falls back to the full image until it exists. */
 export function thumbUrl(it) {
+  return it.thumb || fullUrl(it);
+}
+
+export function fullUrl(it) {
   if (it.url) return it.url;
   if (!it._obj && it.file) it._obj = URL.createObjectURL(it.file);
   return it._obj;

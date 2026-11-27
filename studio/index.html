@@ -14,7 +14,11 @@
 <body class="studio-app">
   <a class="skip" href="#insp">Skip to step settings</a>
   <header class="sbar">
-    <a class="brand" id="home-link" href="../" aria-label="PhenoAI home"></a>
+    <a class="brand" id="home-link" href="../" aria-label="PhenoAI home page"></a>
+    <nav class="sbar-nav" aria-label="Site">
+      <a href="../">Home</a><a href="../explore/">Map</a><a href="../about/">Method</a>
+    </nav>
+    <span class="vsep" aria-hidden="true"></span>
     <label class="sr" for="proj-name">Project name</label>
     <input id="proj-name" class="proj" value="Untitled season" maxlength="80" spellcheck="false" />
     <div class="sbar-actions">
@@ -30,8 +34,6 @@
     <div id="rz-insp" class="rz rz-x" aria-label="Resize settings panel"></div>
     <section class="work">
       <div id="stage" class="stage" aria-live="polite"></div>
-      <div id="rz-dock" class="rz rz-y" aria-label="Resize results panel"></div>
-      <section id="dock" class="dock" aria-label="Results"></section>
     </section>
   </main>
   <script type="module" src="../src/studio/main.js"></script>

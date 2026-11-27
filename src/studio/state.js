@@ -31,7 +31,7 @@ export const S = {
   step: 0,
   dirty: { measure: true, analyze: true },
   loading: null, // {label, done, total} while something long runs
-  seg: { method: 'colour', strokes: [], k: 5, colourWeight: 0.25, stability: 0.7, picked: [], brush: 0.025, cls: 0 },
+  seg: { stage: 'mark', points: [], k: 5, colourWeight: 0.25, picked: [] }, // points: [{x, y, l}] for Segment Anything, l = 1 include, 0 exclude
   qc: null,
 };
 
@@ -46,7 +46,7 @@ let tokenSeq = 0;
 imageWorker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'items') return emit('items', m);
-  if (m.type === 'register-progress' || m.type === 'train-progress' || m.type === 'segment-progress') return emit(m.type, m);
+  if (m.type === 'register-progress') return emit(m.type, m);
   const p = pending.get(m.token);
   if (p) { pending.delete(m.token); m.error ? p.reject(new Error(m.error)) : p.resolve(m); }
 };

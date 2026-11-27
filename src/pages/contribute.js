@@ -84,7 +84,7 @@ form.addEventListener('submit', async (e) => {
   status.textContent = '';
   const fd = Object.fromEntries(new FormData(form).entries());
   try {
-    await sendForm(`New camera: ${fd.site}`, {
+    await sendForm('camera', `New camera: ${fd.site}`, {
       ...fd, panel: form.panel.checked ? 'yes' : 'no', ir: form.ir.checked ? 'yes' : 'no', licence,
       samples: samples.map((f) => f.name).join(', ') || 'none',
     });

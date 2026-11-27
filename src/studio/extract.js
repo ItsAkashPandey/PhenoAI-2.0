@@ -174,7 +174,8 @@ export default {
 
     const daily = dailySummary(S.table.filter((r) => r.roiId === S.roiId), [S.index]);
     ui.dock({
-      tabs: [{ id: 'daily', label: 'Daily', count: daily.length }, { id: 'frames', label: 'Per image', count: S.table.filter((r) => r.roiId === S.roiId).length }],
+      main: 'Chart',
+      tabs: [{ id: 'daily', label: 'Daily table', count: daily.length }, { id: 'frames', label: 'Per image', count: S.table.filter((r) => r.roiId === S.roiId).length }],
       body: (t, host) => {
         if (t === 'daily') {
           const cols = Object.keys(daily[0] || {}).map((k) => [k, k, typeof daily[0][k] === 'number', k === 'n' ? 0 : 4]);

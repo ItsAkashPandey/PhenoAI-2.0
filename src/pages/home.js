@@ -85,7 +85,8 @@ async function heroDemo() {
   const curve = s.fits.map(({ fit }) => fit.gridX.map((t, i) => `${i ? 'L' : 'M'}${X(t).toFixed(1)} ${Y(fit.gridY[i]).toFixed(1)}`).join('')).join('');
   const marks = s.fits.flatMap(({ fit }) => [['SOS', fit.metrics.sos, '#15803d'], ['POS', fit.metrics.pos, '#0f1211'], ['EOS', fit.metrics.eos, '#c2621a']]).filter(([, t]) => t != null);
   const sos = s.fits[0].fit.metrics.sos;
-  host.innerHTML = `<div class="fx" aria-hidden="true">
+  const m0 = s.fits[0].fit.metrics;
+  host.innerHTML = `<div class="fx-stage" aria-hidden="true"><div class="fx">
     <div class="fx-bar">${LOGO}<b>Rice and wheat, KVK Dhanauri</b><span class="grow"></span><span class="fx-bar-line" style="width:40px"></span></div>
     <div class="fx-steps">${['Load', 'Clean', 'Area', 'Extract', 'Fit', 'Phenology'].map((n, i) => `${i ? '<b></b>' : ''}<span data-s="${i}"><i>${i + 1}</i>${n}</span>`).join('')}</div>
     <div class="fx-body">
@@ -108,8 +109,14 @@ async function heroDemo() {
       </div>
     </div>
     <div class="fx-cursor" id="fx-cursor">${CURSOR}</div>
+  </div>
+  <div class="fx-float roi" id="fx-roi"><span class="k">ROI</span><b>Crop field</b><span>12.4% of frame, k = 20</span><i style="--w:62%"></i></div>
+  <div class="fx-float res" id="fx-res"><span class="k">Season 2025</span>
+    <dl>${[['SOS', m0.sos, '#15803d'], ['POS', m0.pos, '#0f1211'], ['EOS', m0.eos, '#c2621a']].filter(([, t]) => t != null).map(([l, t, c]) => `<div><dt style="color:${c}">${l}</dt><dd>${fmtDay(t).replace(/ \d{4}$/, '')}</dd></div>`).join('')}</dl>
+    <span>Double logistic, R² 0.96</span></div>
   </div>`;
   const fx = host.querySelector('.fx');
+  tilt(host);
   const $ = (q) => fx.querySelector(q);
   mountOrb($('#fx-orb'), { size: 28 });
   const cursor = $('#fx-cursor');
@@ -132,6 +139,8 @@ async function heroDemo() {
     $('#fx-curve').setAttribute('stroke-dashoffset', '0');
     fx.querySelectorAll('#fx-marks g').forEach((g) => g.setAttribute('opacity', '1'));
     $('#fx-chip').classList.add('on');
+    $('#fx-roi').classList.add('on');
+    $('#fx-res').classList.add('on');
     cursor.style.opacity = '0';
   };
   if (reduced) { final(); return; }
@@ -147,6 +156,8 @@ async function heroDemo() {
     $('#fx-curve').style.transition = 'none'; $('#fx-curve').setAttribute('stroke-dashoffset', '1');
     fx.querySelectorAll('#fx-marks g').forEach((g) => g.setAttribute('opacity', '0'));
     $('#fx-chip').classList.remove('on');
+    $('#fx-roi').classList.remove('on');
+    $('#fx-res').classList.remove('on');
     await sleep(300);
     const ims = [...fx.querySelectorAll('.fx-thumbs img')];
     count($('#fx-num'), 174, 1300);
@@ -169,6 +180,7 @@ async function heroDemo() {
       $('#fx-poly').setAttribute('points', pts.join(' '));
       $('#fx-num').textContent = pts.length;
     }
+    $('#fx-roi').classList.add('on');
     await sleep(600);
     await press();
     // extract and fit
@@ -188,9 +200,41 @@ async function heroDemo() {
     for (const g of fx.querySelectorAll('#fx-marks g')) { g.setAttribute('opacity', '1'); await sleep(140); }
     step(5); side('Phenology', 'Start of season', fmtDay(sos).replace(/ \d{4}$/, ''), 'Download results');
     $('#fx-chip').classList.add('on');
+    $('#fx-res').classList.add('on');
     await move(...at($('#fx-chip'), 0.3, 0.5), 900);
     await sleep(3200);
   }
+}
+
+/** Tilt the demo towards the pointer on a spring, so a quick flick keeps its speed and settles. */
+function tilt(host) {
+  const stage = host.querySelector('.fx-stage');
+  const base = { x: 9, y: -15 };
+  const cur = { x: base.x, y: base.y, vx: 0, vy: 0 };
+  const target = { ...base };
+  let raf = 0;
+  const apply = () => { stage.style.transform = `rotateX(${cur.x.toFixed(2)}deg) rotateY(${cur.y.toFixed(2)}deg) rotateZ(1deg)`; };
+  const tick = () => {
+    for (const k of ['x', 'y']) {
+      const v = k === 'x' ? 'vx' : 'vy';
+      cur[v] = (cur[v] + (target[k] - cur[k]) * 0.08) * 0.8;
+      cur[k] += cur[v];
+    }
+    apply();
+    raf = Math.abs(cur.vx) + Math.abs(cur.vy) + Math.abs(target.x - cur.x) + Math.abs(target.y - cur.y) > 0.02 ? requestAnimationFrame(tick) : 0;
+  };
+  apply();
+  if (reduced || !matchMedia('(pointer: fine)').matches) return;
+  const hero = host.closest('.hero');
+  hero.addEventListener('pointermove', (e) => {
+    const r = host.getBoundingClientRect();
+    const nx = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / (r.width / 2 + 200)));
+    const ny = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / (r.height / 2 + 200)));
+    target.y = base.y + nx * 9;
+    target.x = base.x - ny * 6;
+    if (!raf) raf = requestAnimationFrame(tick);
+  });
+  hero.addEventListener('pointerleave', () => { target.x = base.x; target.y = base.y; if (!raf) raf = requestAnimationFrame(tick); });
 }
 
 // ---- tagline, word by word ----------------------------------------------------------------------------
@@ -352,6 +396,7 @@ async function year() {
     field = createFieldScene(canvas, {
       curve, reduced, start: progress,
       stageAt: (p) => s.stageAt(tAt(p)),
+      cropAt: (p) => { const m = new Date(tAt(p) * 864e5).getUTCMonth(); return m >= 5 && m <= 9 ? 'rice' : 'wheat'; },
       onFrame: (p) => { if (first) { first = false; document.querySelector('#field-poster').classList.add('gone'); } if (!dragging) show(p); },
     });
     watchVisible(section, (v) => (v && !document.hidden ? field.start() : field.stop()));
@@ -413,39 +458,41 @@ async function year() {
 }
 
 // ---- paper collage ------------------------------------------------------------------------------------------
-async function collage() {
+const PAPERS = [
+  { id: 'phenoai-2025', cls: 'p1', jr: 'Ecological Informatics 88, 103134 (2025)', doi: 'https://doi.org/10.1016/j.ecoinf.2025.103134',
+    title: 'PhenoAI: a deep learning Python framework to process close-range time-lapse PhenoCam data', au: 'Kumar, Khare and Rossi',
+    note: 'Quality filters, CNN vegetation mask, k-means ROIs (k = 5), indices and a double logistic fit, shown on the Simoncouche boreal forest site.' },
+  { id: 'wheat-2026', cls: 'p2', jr: 'Ecological Informatics 96, 103821 (2026)', doi: 'https://doi.org/10.1016/j.ecoinf.2026.103821',
+    title: 'Evaluation of PlanetScope and Sentinel-2 derived wheat crop phenology using infrared-enabled PhenoCam and field observations', au: 'Kumar et al.',
+    note: 'Wheat at KVK Dhanauri: k = 20 ROIs, GCC, NDVI and RGBVI, double logistic SOS, POS and EOS, and their errors against PlanetScope and Sentinel-2.' },
+];
+const pic = (id, w, alt, lazy = true) => `<picture><source type="image/avif" srcset="${asset(`papers/${id}-900.avif`)} 900w, ${asset(`papers/${id}-1600.avif`)} 1600w" sizes="${w}"><img src="${asset(`papers/${id}-900.webp`)}" srcset="${asset(`papers/${id}-900.webp`)} 900w, ${asset(`papers/${id}-1600.webp`)} 1600w" sizes="${w}" alt="${esc(alt)}" ${lazy ? 'loading="lazy"' : ''} decoding="async"></picture>`;
+const CLOSE = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+
+function collage() {
   const host = document.querySelector('#collage');
-  await whenVisible(host, '400px');
-  const s = await sampleP;
-  const cells = [];
-  const colors = ['#16a34a', '#f59e0b', '#38bdf8', '#e879f9', '#f43f5e'];
-  for (let i = 0; i < 26; i++) {
-    const x = 18 + (i % 7) * 34 + ((i * 37) % 11), y = 20 + Math.floor(i / 7) * 26 + ((i * 53) % 9);
-    cells.push(`<ellipse cx="${x}" cy="${y}" rx="${14 + (i % 3) * 3}" ry="${11 + (i % 4) * 2}" fill="${colors[Math.floor((x / 260) * 5) % 5]}" opacity="0.82"/>`);
-  }
-  const fit = s.fits[1]?.fit || s.fits[0].fit;
-  const xs = fit.gridX, ys = fit.gridY;
-  const lo = Math.min(...ys), hi = Math.max(...ys);
-  const X = (t) => 10 + ((t - xs[0]) / (xs[xs.length - 1] - xs[0])) * 240, Y = (v) => 96 - ((v - lo) / (hi - lo)) * 80;
-  const path = xs.map((t, i) => `${i ? 'L' : 'M'}${X(t).toFixed(1)} ${Y(ys[i]).toFixed(1)}`).join('');
-  const m = fit.metrics;
-  const tangent = (t, dir) => { const i = xs.findIndex((g) => g >= t); const k = (ys[Math.min(xs.length - 1, i + 3)] - ys[Math.max(0, i - 3)]) / (xs[Math.min(xs.length - 1, i + 3)] - xs[Math.max(0, i - 3)]); const x0 = X(t), y0 = Y(ys[i]); const dx = 28 * dir; return `<line x1="${x0 - dx}" y1="${y0 + (k * dx * (xs[xs.length - 1] - xs[0])) / 240 * 80 / (hi - lo)}" x2="${x0 + dx}" y2="${y0 - (k * dx * (xs[xs.length - 1] - xs[0])) / 240 * 80 / (hi - lo)}" stroke="#0f1211" stroke-width="1" stroke-dasharray="3 2"/>`; };
-  host.innerHTML = `
-    <article class="paper p1"><p class="jr">Ecological Informatics 88, 103134 (2025)</p>
-      <h3><a href="https://doi.org/10.1016/j.ecoinf.2025.103134" rel="noopener">PhenoAI: a deep learning Python framework to process close-range time-lapse PhenoCam data</a></h3>
-      <p class="au">Kumar, Khare and Rossi</p>
-      <svg viewBox="0 0 260 120" role="img" aria-label="Vegetation mask split into five k-means regions"><rect width="260" height="120" rx="4" fill="#eef1ee"/>${cells.join('')}<text x="250" y="114" text-anchor="end" font-size="10" font-family="Geist Mono Variable, monospace" fill="#0f1211">k = 5</text></svg>
-      <p class="note-line">Five image quality filters, CNN vegetation mask, k-means ROIs (k = 5), double logistic fit with SOS and EOS at a relative amplitude threshold.</p></article>
-    <span class="tape t1" aria-hidden="true"></span>
-    <article class="paper p2"><p class="jr">Ecological Informatics 96, 103821 (2026)</p>
-      <h3><a href="https://doi.org/10.1016/j.ecoinf.2026.103821" rel="noopener">Evaluation of PlanetScope and Sentinel-2 derived wheat crop phenology using infrared-enabled PhenoCam and field observations</a></h3>
-      <p class="au">Kumar et al.</p>
-      <svg viewBox="0 0 260 110" role="img" aria-label="Double logistic curve with tangents at start and end of season"><rect width="260" height="110" rx="4" fill="#eef1ee"/><path d="${path}" fill="none" stroke="#0f6b3a" stroke-width="2"/>${m.sos ? tangent(m.sos, 1) : ''}${m.eos ? tangent(m.eos, 1) : ''}
-        ${m.sos ? `<circle cx="${X(m.sos)}" cy="${Y(ys[xs.findIndex((g) => g >= m.sos)])}" r="3.5" fill="#15803d"/><text x="${X(m.sos) - 6}" y="104" font-size="9" font-family="Geist Mono Variable, monospace" fill="#15803d">SOS</text>` : ''}
-        ${m.eos ? `<circle cx="${X(m.eos)}" cy="${Y(ys[xs.findIndex((g) => g >= m.eos)])}" r="3.5" fill="#c2621a"/><text x="${X(m.eos) - 6}" y="104" font-size="9" font-family="Geist Mono Variable, monospace" fill="#c2621a">EOS</text>` : ''}</svg>
-      <p class="note-line">k = 20 with four central ROIs, white panel calibration, daily 90th percentile, 3-day moving average and NDVI from the infrared channel.</p></article>
-    <span class="tape t2" aria-hidden="true"></span>
-    <figure class="scrap s1"><img src="${img(s.frames[150].f)}" alt="Wheat at the KVK station in February" loading="lazy"></figure>`;
+  host.innerHTML = PAPERS.map((p) => `
+    <article class="paper ${p.cls}">
+      <span class="tape" aria-hidden="true"></span>
+      <p class="jr">${p.jr}</p>
+      <h3><a href="${p.doi}" rel="noopener">${esc(p.title)}</a></h3>
+      <p class="au">${esc(p.au)}</p>
+      <button class="ga" type="button" data-ga="${p.id}" aria-label="Enlarge the graphical abstract">${pic(p.id, '(max-width: 900px) 92vw, 640px', `Graphical abstract: ${p.title}`)}</button>
+      <p class="note-line">${esc(p.note)}</p>
+    </article>`).join('');
+  const dlg = document.createElement('dialog');
+  dlg.className = 'lightbox';
+  dlg.setAttribute('aria-label', 'Graphical abstract');
+  document.body.append(dlg);
+  host.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ga]');
+    if (!b) return;
+    const p = PAPERS.find((x) => x.id === b.dataset.ga);
+    dlg.innerHTML = `<figure>${pic(p.id, '96vw', `Graphical abstract: ${p.title}`, false)}<figcaption><span>${esc(p.au)}, ${p.jr}</span><a href="${p.doi}" rel="noopener">Open the paper</a></figcaption></figure><button class="icon-btn lb-close" type="button" aria-label="Close">${CLOSE}</button>`;
+    dlg.querySelector('.lb-close').onclick = () => dlg.close();
+    dlg.showModal();
+  });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 }
 
 // ---- data services with 3D icons ------------------------------------------------------------------------------
@@ -473,7 +520,20 @@ async function stationsRow() {
     <div><b>${esc(s.name)}</b><span>${esc(s.ecosystem)}. ${esc(s.region)}.</span></div></a>`).join('');
   let x = 0, v = 0, down = null, moved = 0, raf = 0;
   const min = () => Math.min(0, track.clientWidth - row.scrollWidth - parseFloat(getComputedStyle(track).paddingLeft) * 2);
-  const place = () => { row.style.transform = `translateX(${x.toFixed(1)}px)`; };
+  const bar = document.querySelector('#st-bar');
+  const prev = document.querySelector('#st-prev'), next = document.querySelector('#st-next');
+  const place = () => {
+    row.style.transform = `translateX(${x.toFixed(1)}px)`;
+    const lo = min();
+    const f = lo < 0 ? Math.max(0, Math.min(1, x / lo)) : 1;
+    const view = lo < 0 ? track.clientWidth / (track.clientWidth - lo) : 1;
+    bar.style.transform = `translateX(${(f * (1 - view) * 100) / view}%)`;
+    bar.style.width = `${view * 100}%`;
+    track.classList.toggle('more-right', x > lo + 2);
+    track.classList.toggle('more-left', x < -2);
+    prev.disabled = x >= -2;
+    next.disabled = x <= lo + 2;
+  };
   const settle = () => {
     cancelAnimationFrame(raf);
     const step = () => {
@@ -512,20 +572,36 @@ async function stationsRow() {
   track.addEventListener('pointerup', up);
   track.addEventListener('pointercancel', up);
   track.addEventListener('click', (e) => { if (moved > 6) { e.preventDefault(); e.stopPropagation(); } }, true);
+  const nudge = (d) => { v = d / 9; settle(); };
   track.addEventListener('keydown', (e) => {
     const d = { ArrowRight: -416, ArrowLeft: 416 }[e.key];
     if (!d) return;
     e.preventDefault();
-    v = d / 9;
-    settle();
+    nudge(d);
   });
+  prev.addEventListener('click', () => nudge(416));
+  next.addEventListener('click', () => nudge(-416));
+  // a sideways swipe on a trackpad, or the mouse wheel while the row can still move,
+  // scrolls the row; at either end the wheel goes back to scrolling the page
+  track.addEventListener('wheel', (e) => {
+    const lo = min();
+    const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    const d = sideways ? e.deltaX : e.deltaY;
+    if (!sideways && ((d > 0 && x <= lo + 1) || (d < 0 && x >= -1))) return;
+    e.preventDefault();
+    cancelAnimationFrame(raf);
+    v = 0;
+    x = Math.max(lo, Math.min(0, x - d * (e.deltaMode === 1 ? 32 : 1)));
+    place();
+  }, { passive: false });
   addEventListener('resize', () => { x = Math.max(min(), Math.min(0, x)); place(); });
+  place();
 }
 
 heroDemo().catch(() => {});
 reveal();
 mechanism().catch(() => {});
 year().catch(() => {});
-collage().catch(() => {});
+collage();
 dataList();
 stationsRow().catch(() => {});
