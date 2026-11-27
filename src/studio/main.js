@@ -1,8 +1,10 @@
-import { mountShell, toast, $, esc, sendForm } from '../shell.js';
+import { toast, $, esc, sendForm, LOGO, I, enhance, shake } from '../shell.js';
 import '../styles/charts.css';
 import '../styles/studio.css';
 import { S, on, emit, setStep } from './state.js';
-import files, { loadSample, loadStation, loadPhenocam } from './files.js';
+import { initFrame, beginStep, renderStepBar } from './frame.js';
+import { undo, redo, canUndo, canRedo } from './history.js';
+import files, { loadSample, loadStation, loadPhenocam, loadArchive } from './files.js';
 import clean from './clean.js';
 import aoi from './aoi.js';
 import extract from './extract.js';
@@ -11,74 +13,99 @@ import phenology from './phenology.js';
 
 const STEPS = [files, clean, aoi, extract, fit, phenology];
 
-mountShell({ page: 'studio/' });
+$('#home-link').innerHTML = LOGO;
+$('#undo').innerHTML = I.undo;
+$('#redo').innerHTML = I.redo;
+initFrame();
 
-const stepsEl = $('#steps');
-const CHECK = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 6.2 2.3 2.3 4.7-5"/></svg>';
-const panel = $('#panel');
-const stage = $('#stage');
 let current = null;
 
-function renderSteps() {
-  stepsEl.innerHTML = STEPS.map((s, i) => {
-    const ok = s.available();
-    const done = i < S.step && ok;
-    return `${i ? '<span class="sep" aria-hidden="true"></span>' : ''}<button type="button" data-i="${i}" ${ok ? '' : 'disabled'} ${S.step === i ? 'aria-current="step"' : ''} class="${done ? 'done' : ''}" title="${esc(s.hint || '')}"><span class="n">${done ? CHECK : i + 1}</span><span class="lbl">${s.label}</span></button>`;
-  }).join('');
+function stepMeta() {
+  return STEPS.map((s, i) => {
+    const locked = s.locked();
+    return { label: s.label, status: locked ? '' : s.status?.() || '', locked, done: !locked && i < S.step && !!s.status?.() };
+  });
 }
-stepsEl.addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-i]');
-  if (b && !b.disabled) setStep(+b.dataset.i);
-});
+
+function renderSteps() {
+  renderStepBar($('#steps'), stepMeta(), S.step, (i) => setStep(i));
+}
+
+function firstOpen() {
+  for (let i = STEPS.length - 1; i >= 0; i--) if (!STEPS[i].locked()) return i;
+  return 0;
+}
 
 function show(i) {
-  if (!STEPS[i].available()) i = 0;
+  if (STEPS[i].locked()) i = Math.min(i, firstOpen());
   current?.leave?.();
   current = STEPS[i];
   S.step = i;
   renderSteps();
-  panel.replaceChildren();
-  stage.replaceChildren();
-  stage.className = 'stage';
-  stage.scrollTop = 0;
-  panel.scrollTop = 0;
-  current.render(panel, stage);
-  history.replaceState(null, '', `#${current.id}`);
+  const ui = beginStep(current.id, i);
+  ui.back = i > 0 ? () => setStep(i - 1) : null;
+  ui.nextStep = (label) => {
+    const n = STEPS[i + 1];
+    if (!n) return null;
+    const why = n.locked();
+    return { label: label || `Continue to ${n.label}`, disabled: !!why, why, run: () => setStep(i + 1) };
+  };
+  ui.total = STEPS.length;
+  ui.index = i;
+  current.render(ui);
+  history.replaceState(null, '', `${location.search}#${current.id}`);
 }
 
 on('step', (i) => show(i));
 on('refresh-steps', renderSteps);
 on('rerender', () => show(S.step));
 
+// ---- undo / redo ----------------------------------------------------------------
+function syncHistory() {
+  const u = canUndo(), r = canRedo();
+  $('#undo').disabled = !u;
+  $('#redo').disabled = !r;
+  $('#undo').dataset.tip = u ? `Undo: ${u}` : 'Nothing to undo';
+  $('#redo').dataset.tip = r ? `Redo: ${r}` : 'Nothing to redo';
+}
+on('history', syncHistory);
+$('#undo').onclick = () => { const l = undo(); if (l) toast(`Undone: ${l}`, { ms: 1800 }); };
+$('#redo').onclick = () => { const l = redo(); if (l) toast(`Redone: ${l}`, { ms: 1800 }); };
+addEventListener('keydown', (e) => {
+  if (e.target.matches?.('input:not([type=range]):not([type=checkbox]):not([type=radio]), textarea, select')) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (!mod) return;
+  const k = e.key.toLowerCase();
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); $('#undo').click(); }
+  else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); $('#redo').click(); }
+});
+syncHistory();
+
 $('#proj-name').addEventListener('input', (e) => { S.name = e.target.value.trim() || 'Untitled season'; });
 
-// ---- feedback sheet ---------------------------------------------------------
+// ---- feedback --------------------------------------------------------------------
 const dlg = document.createElement('dialog');
 dlg.className = 'sheet';
+dlg.setAttribute('aria-labelledby', 'fb-title');
 dlg.innerHTML = `<form class="sheet-body" method="dialog" novalidate>
-  <div class="sheet-head"><div><h2 class="h3">Feedback</h2><p class="small muted">Tell us what worked, what broke or what is missing.</p></div>
-  <button class="icon-btn" value="cancel" aria-label="Close">✕</button></div>
-  <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label">Rating</legend>
-    <div class="seg" role="radiogroup" id="fb-rate">${['Not useful', 'OK', 'Useful'].map((r) => `<button type="button" aria-pressed="false" data-v="${r}">${r}</button>`).join('')}</div></fieldset>
-  <label class="field"><span>Message</span><textarea class="textarea" name="message" required minlength="5"></textarea><small class="error" id="fb-err"></small></label>
-  <label class="field"><span>Email (optional)</span><input class="input" name="email" type="email" autocomplete="email" /></label>
-  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" value="cancel">Cancel</button><button class="btn accent" id="fb-send" type="submit">Send</button></div>
+  <div class="sheet-head"><div><h2 class="heading-6" id="fb-title">Feedback on the Studio</h2><p class="body-sm">What worked, what broke, what is missing.</p></div>
+  <button class="icon-btn" value="cancel" aria-label="Close">${I.x}</button></div>
+  <div class="field"><span>How useful was it?</span>
+    <div class="seg fill" id="fb-rate">${['Not useful', 'Partly', 'Useful'].map((r) => `<button type="button" aria-pressed="false" data-v="${r}">${r}</button>`).join('')}</div></div>
+  <label class="field"><span>Message</span><textarea class="textarea" name="message" required minlength="5" placeholder="The step, what you expected, what happened"></textarea><small class="error" id="fb-err"></small></label>
+  <label class="field"><span>Email, if you want a reply</span><input class="input" name="email" type="email" autocomplete="email" /></label>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn plain" value="cancel">Cancel</button><button class="btn accent" id="fb-send" type="submit">Send feedback</button></div>
 </form>`;
 document.body.append(dlg);
 let rating = '';
-dlg.querySelector('#fb-rate').addEventListener('click', (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  rating = b.dataset.v;
-  dlg.querySelectorAll('#fb-rate button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-});
-$('#feedback-btn').addEventListener('click', () => dlg.showModal());
+dlg.querySelector('#fb-rate').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) rating = b.dataset.v; });
+$('#feedback-btn').addEventListener('click', () => { dlg.showModal(); enhance(dlg); });
 dlg.querySelector('form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   const msg = f.message.value.trim();
   const err = dlg.querySelector('#fb-err');
-  if (msg.length < 5) { err.textContent = 'Write a message.'; f.message.setAttribute('aria-invalid', 'true'); f.message.focus(); return; }
+  if (msg.length < 5) { err.textContent = 'Write at least a few words.'; f.message.setAttribute('aria-invalid', 'true'); shake(f.message); f.message.focus(); return; }
   err.textContent = '';
   f.message.removeAttribute('aria-invalid');
   const btn = dlg.querySelector('#fb-send');
@@ -91,24 +118,29 @@ dlg.querySelector('form').addEventListener('submit', async (e) => {
     toast('Feedback sent. Thank you.');
   } catch (ex) {
     err.textContent = `Not sent: ${ex.message}`;
+    shake(btn);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Send';
+    btn.textContent = 'Send feedback';
   }
 });
 
-// ---- deep links from Explore and the home page -------------------------------
+// ---- deep links from the map and the home page --------------------------------------
 const params = new URLSearchParams(location.search);
-if (params.get('archive')) S.pendingArchive = params.get('archive');
 show(0);
 (async () => {
   try {
-    if (params.get('sample')) await loadSample();
-    else if (params.get('station')) await loadStation(params.get('station'));
-    else if (params.get('roi')) await loadPhenocam(params.get('roi'), params.get('lat'), params.get('lon'));
-    else return;
-    emit('rerender');
+    if (params.get('sample')) { await loadSample(); setStep(1); }
+    else if (params.get('archive')) {
+      const cam = params.get('archive');
+      if (params.get('from') && params.get('to')) { await loadArchive({ camera: cam, from: params.get('from'), to: params.get('to'), perDay: 'noon', types: ['RGB'] }); setStep(1); }
+      else { S.pendingArchive = cam; emit('rerender'); }
+    } else if (params.get('station')) { await loadStation(params.get('station')); setStep(4); }
+    else if (params.get('roi')) { await loadPhenocam(params.get('roi'), params.get('lat'), params.get('lon')); setStep(4); }
   } catch (err) {
     toast(err.message, { error: true });
+    emit('rerender');
   }
 })();
+
+export { esc };

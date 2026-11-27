@@ -1,4 +1,4 @@
-import { mountShell, mountFooter, sendForm, toast, esc } from '../shell.js';
+import { mountShell, mountFooter, sendForm, toast, esc, shake } from '../shell.js';
 import '../styles/page.css';
 import { parseName } from '../engine/nomenclature.js';
 import { readExif } from '../engine/exif.js';
@@ -41,7 +41,7 @@ sampleInput.addEventListener('change', async () => {
   }));
   grid.innerHTML = info.map(({ f, t }) => `<figure><img src="${URL.createObjectURL(f)}" alt=""><figcaption>${t ? new Date(t * 864e5).toISOString().slice(0, 10) : 'no date'}</figcaption></figure>`).join('');
   const timed = info.filter((i) => i.t != null).length;
-  document.querySelector('#sample-note').textContent = `${timed} of ${info.length} have a date${info[0] ? ` · name format ${info[0].meta.pattern}` : ''}. Not uploaded.`;
+  document.querySelector('#sample-note').textContent = `${timed} of ${info.length} have a date${info[0] ? `. Name format: ${info[0].meta.pattern}` : ''}. Not uploaded.`;
 });
 
 function setError(input, msg) {
@@ -69,7 +69,7 @@ function validate() {
   const agree = form.rights.checked && form.people.checked;
   document.querySelector('#agree-err').textContent = agree ? '' : 'Tick both boxes.';
   if (!agree && !first) first = form.rights;
-  first?.focus();
+  if (first) { shake(first.closest('.field') || first); first.focus(); }
   return !first;
 }
 
@@ -91,14 +91,15 @@ form.addEventListener('submit', async (e) => {
     form.parentElement.querySelector('.form').replaceWith(Object.assign(document.createElement('div'), {
       className: 'done-card',
       innerHTML: `<span class="tick" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
-        <h2 class="h3">${esc(fd.site)} registered</h2>
+        <h2 class="heading-5">Details for ${esc(fd.site)} sent</h2>
         <p>We will email ${esc(fd.email)} after checking the images.</p>
         <a class="btn ghost" href="${asset('studio/')}">Open the Studio</a>`,
     }));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) {
     status.textContent = `Not sent: ${err.message} Try again.`;
+    shake(btn);
     btn.disabled = false;
-    btn.textContent = 'Register camera';
+    btn.textContent = 'Send camera details';
   }
 });

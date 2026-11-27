@@ -3,25 +3,36 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Studio · PhenoAI 2.0</title>
-  <meta name="description" content="Run the phenocam processing chain in your browser: file names, cleaning, AOI and reference panel, indices, curve fitting and phenophase dates." />
-  <meta name="theme-color" content="#f5f4ef" />
+  <title>Studio | PhenoAI 2.0</title>
+  <meta name="description" content="Process phenocam images in the browser: read file names, remove bad frames, draw or segment the area, extract indices, fit curves and get phenophase dates." />
+  <meta name="theme-color" content="#ffffff" />
   <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
   <meta property="og:title" content="PhenoAI 2.0 Studio" />
   <meta property="og:description" content="From a folder of phenocam images to phenophase dates, in the browser." />
   <meta property="og:image" content="../og.jpg" />
 </head>
-<body class="app">
-  <div class="studio-bar" role="toolbar" aria-label="Project">
-    <div class="proj"><label class="sr" for="proj-name">Project name</label><input id="proj-name" value="Untitled season" maxlength="60" /></div>
-    <nav class="steps" id="steps" aria-label="Processing steps"></nav>
-    <div class="bar-actions">
-      <button class="btn sm ghost" type="button" id="feedback-btn">Feedback</button>
+<body class="studio-app">
+  <a class="skip" href="#insp">Skip to step settings</a>
+  <header class="sbar">
+    <a class="brand" id="home-link" href="../" aria-label="PhenoAI home"></a>
+    <label class="sr" for="proj-name">Project name</label>
+    <input id="proj-name" class="proj" value="Untitled season" maxlength="80" spellcheck="false" />
+    <div class="sbar-actions">
+      <button class="icon-btn" type="button" id="undo" aria-label="Undo" data-tip="Undo" data-kbd="Ctrl Z" disabled></button>
+      <button class="icon-btn" type="button" id="redo" aria-label="Redo" data-tip="Redo" data-kbd="Ctrl Shift Z" disabled></button>
+      <span class="vsep" aria-hidden="true"></span>
+      <button class="btn sm plain" type="button" id="feedback-btn">Feedback</button>
     </div>
-  </div>
-  <main id="main" class="studio">
-    <aside class="panel" id="panel" aria-label="Step settings"></aside>
-    <section class="stage" id="stage" aria-live="polite"></section>
+  </header>
+  <nav class="stepwrap" id="steps" aria-label="Processing steps"></nav>
+  <main id="studio" class="studio">
+    <aside id="insp" class="insp" aria-label="Step settings" tabindex="-1"></aside>
+    <div id="rz-insp" class="rz rz-x" aria-label="Resize settings panel"></div>
+    <section class="work">
+      <div id="stage" class="stage" aria-live="polite"></div>
+      <div id="rz-dock" class="rz rz-y" aria-label="Resize results panel"></div>
+      <section id="dock" class="dock" aria-label="Results"></section>
+    </section>
   </main>
   <script type="module" src="../src/studio/main.js"></script>
 </body>

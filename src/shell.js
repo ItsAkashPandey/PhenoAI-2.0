@@ -1,40 +1,38 @@
 import './styles/base.css';
 import { asset, CONFIG } from './config.js';
+import { I } from './icons.js';
 
-export const ICONS = {
-  github: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>',
-  menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg>',
-  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>',
-  arrow: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>',
-  upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>',
-  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m0 0-4.5-4.5M12 16l4.5-4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>',
-  external: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3H3.5A.5.5 0 0 0 3 3.5v9a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5V10M9 3h4v4M13 3 7.5 8.5"/></svg>',
-};
+export { I };
 
-export const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#116b3d"/><path d="M6 23.5c3.2 0 4.2-.6 5.6-4.2 1.6-4.2 2.4-9.8 4.6-9.8s2.9 5.6 4.5 9.8c1.4 3.6 2.5 4.2 5.3 4.2" fill="none" stroke="#f1f2ec" stroke-width="2.2" stroke-linecap="round"/><circle cx="16.2" cy="9.6" r="2.1" fill="#d4e8c2"/></svg>`;
+/** A leaf whose midrib is the season curve: green-up, peak, senescence. */
+export const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2.5 16C6.8 16 8.2 6.6 12.8 6.2c2-.17 4.4-.17 6.4 0C23.8 6.6 25.2 16 29.5 16c-4.3 0-5.7 9.4-10.3 9.8-2 .17-4.4.17-6.4 0C8.2 25.4 6.8 16 2.5 16Z" fill="#0f6b3a"/><path d="M5 19.4c3 0 4.4-.3 5.6-3.4 1.3-3.4 2-6.2 5.4-6.2s4.1 2.8 5.4 6.2c1.2 3.1 2.6 3.4 5.6 3.4" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>`;
 
 const LINKS = [
   ['studio/', 'Studio'],
   ['explore/', 'Map'],
-  ['contribute/', 'Register'],
   ['about/', 'Method'],
+  ['contribute/', 'Add a camera'],
 ];
 
-export function mountShell({ page, night = false } = {}) {
+export function mountShell({ page, dark = false } = {}) {
   const here = (href) => (page && href.startsWith(page) ? ' aria-current="page"' : '');
+  const skip = document.createElement('a');
+  skip.className = 'skip';
+  skip.href = '#main';
+  skip.textContent = 'Skip to content';
+  document.body.prepend(skip);
+
   const nav = document.createElement('header');
-  nav.className = `nav${night ? ' on-night' : ''}`;
+  nav.className = `nav${dark ? ' dark' : ''}`;
   nav.innerHTML = `
-    <div class="wrap">
-      <a class="brand" href="${asset('')}" aria-label="PhenoAI 2.0 home">${LOGO}<span>PhenoAI</span><span class="ver">2.0</span></a>
-      <nav class="nav-links" aria-label="Main">${LINKS.map(([h, l]) => `<a href="${asset(h)}"${here(h)}>${l}</a>`).join('')}</nav>
-      <div class="nav-cta">
-        <a class="icon-btn" href="${CONFIG.repo}" aria-label="Source code on GitHub" rel="noopener">${ICONS.github}</a>
-        ${page === 'studio/' ? '' : `<a class="btn sm accent" href="${asset('studio/')}">Open Studio</a>`}
-      </div>
-      <button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="menu-sheet" aria-label="Open menu">${ICONS.menu}</button>
+    <a class="brand" href="${asset('')}" aria-label="PhenoAI home">${LOGO}<span>PhenoAI</span><span class="ver">2.0</span></a>
+    <nav class="nav-links" aria-label="Main">${LINKS.map(([h, l]) => `<a href="${asset(h)}"${here(h)}>${l}</a>`).join('')}</nav>
+    <div class="nav-cta">
+      <a class="icon-btn hide-sm" href="${CONFIG.repo}" aria-label="Source code on GitHub" data-tip="Source code" rel="noopener">${I.github}</a>
+      ${page === 'studio/' ? '' : `<a class="btn sm accent hide-sm" href="${asset('studio/')}">Open Studio</a>`}
+      <button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="menu-sheet" aria-label="Open menu"><span class="bars"><i></i><i></i></span></button>
     </div>`;
-  document.body.prepend(nav);
+  skip.after(nav);
 
   const sheet = document.createElement('div');
   sheet.className = 'sheet-menu';
@@ -42,10 +40,9 @@ export function mountShell({ page, night = false } = {}) {
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-modal', 'true');
   sheet.setAttribute('aria-label', 'Menu');
-  sheet.innerHTML = `<button class="icon-btn sheet-close" type="button" aria-label="Close menu">${ICONS.close}</button>
-    ${LINKS.map(([h, l]) => `<a href="${asset(h)}"${here(h)}>${l}</a>`).join('')}
-    <a class="btn accent" href="${asset('studio/')}">Open Studio</a>`;
-  document.body.append(sheet);
+  sheet.innerHTML = `<a href="${asset('')}">Home</a>${LINKS.map(([h, l]) => `<a href="${asset(h)}"${here(h)}>${l}</a>`).join('')}
+    <a class="btn lg accent" href="${asset('studio/')}">Open Studio</a>`;
+  nav.after(sheet);
   const btn = nav.querySelector('.menu-btn');
   const setOpen = (open) => {
     sheet.classList.toggle('open', open);
@@ -53,60 +50,65 @@ export function mountShell({ page, night = false } = {}) {
     btn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
     document.documentElement.style.overflow = open ? 'hidden' : '';
     if (open) sheet.querySelector('a')?.focus();
-    else btn.focus();
   };
   btn.addEventListener('click', () => setOpen(!sheet.classList.contains('open')));
-  sheet.querySelector('.sheet-close').addEventListener('click', () => setOpen(false));
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet.classList.contains('open')) setOpen(false); });
-
-  const skip = document.createElement('a');
-  skip.className = 'skip';
-  skip.href = '#main';
-  skip.textContent = 'Skip to content';
-  document.body.prepend(skip);
-
-  const onScroll = () => nav.classList.toggle('scrolled', scrollY > 8);
-  addEventListener('scroll', onScroll, { passive: true });
-  onScroll();
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet.classList.contains('open')) { setOpen(false); btn.focus(); } });
+  enhance(document);
   return nav;
 }
 
+/** ?perf on any page shows LCP, CLS and INP as measured in this browser. */
+function perfOverlay() {
+  if (!new URLSearchParams(location.search).has('perf') || !('PerformanceObserver' in window)) return;
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:99;background:#0f1211;color:#fff;font:12px/18px ui-monospace,monospace;padding:8px 12px;border-radius:8px';
+  document.body.append(box);
+  const v = { LCP: null, CLS: 0, INP: null };
+  const draw = () => { box.textContent = `LCP ${v.LCP == null ? '…' : `${Math.round(v.LCP)} ms`}  CLS ${v.CLS.toFixed(3)}  INP ${v.INP == null ? '…' : `${Math.round(v.INP)} ms`}`; };
+  const obs = (type, fn) => { try { new PerformanceObserver((l) => { l.getEntries().forEach(fn); draw(); }).observe({ type, buffered: true }); } catch { /* not supported */ } };
+  obs('largest-contentful-paint', (e) => { v.LCP = e.startTime; });
+  obs('layout-shift', (e) => { if (!e.hadRecentInput) v.CLS += e.value; });
+  obs('event', (e) => { if (e.interactionId) v.INP = Math.max(v.INP || 0, e.duration); });
+  draw();
+}
+addEventListener('load', perfOverlay);
+
 export function mountFooter() {
   const f = document.createElement('footer');
-  f.className = 'footer night';
+  f.className = 'footer on-stage';
   f.innerHTML = `
     <div class="wrap">
-      <div class="cols">
+      <div class="top">
         <div>
-          <a class="brand" href="${asset('')}">${LOGO}<span>PhenoAI</span><span class="ver">2.0</span></a>
-          <p class="pitch">Phenocam image processing in the browser. Free and open source.</p>
+          <a class="brand" href="${asset('')}">${LOGO}<span>PhenoAI</span></a>
+          <p class="pitch">Open phenocam processing for field researchers. Runs in the browser, keeps images on your machine.</p>
         </div>
         <div><h2>Use</h2><ul>
           <li><a href="${asset('studio/')}">Studio</a></li>
-          <li><a href="${asset('explore/')}">Map</a></li>
-          <li><a href="${asset('contribute/')}">Register a camera</a></li>
+          <li><a href="${asset('studio/')}?sample=1">Sample season</a></li>
+          <li><a href="${asset('explore/')}">Map of cameras</a></li>
+        </ul></div>
+        <div><h2>Research</h2><ul>
+          <li><a href="${asset('about/')}#method">Method</a></li>
+          <li><a href="${asset('about/')}#cite">How to cite</a></li>
+          <li><a href="${asset('contribute/')}">Add a camera</a></li>
         </ul></div>
         <div><h2>Project</h2><ul>
-          <li><a href="${asset('about/')}#method">Method</a></li>
-          <li><a href="${asset('about/')}#cite">Citation</a></li>
-          <li><a href="${asset('about/')}#contact">Contact</a></li>
-        </ul></div>
-        <div><h2>Code</h2><ul>
           <li><a href="${CONFIG.repo}" rel="noopener">Source code</a></li>
           <li><a href="${CONFIG.package}" rel="noopener">Python package</a></li>
-          <li><a href="${CONFIG.repo}/issues" rel="noopener">Report an issue</a></li>
+          <li><a href="${asset('about/')}#contact">Contact</a></li>
         </ul></div>
       </div>
-      <div class="base">
-        <span>© ${new Date().getFullYear()} PhenoAI contributors · MIT licence</span>
-        <span>Network data: PhenoCam Network, AmeriFlux, ORNL DAAC MODIS, Open-Meteo / ERA5</span>
-      </div>
+      <div class="legal"><span>© ${new Date().getFullYear()} PhenoAI contributors. MIT licence.</span>
+        <span><a href="${asset('about/')}#privacy">Privacy</a>&emsp;<a href="${asset('about/')}#data">Data licences</a></span></div>
+      <div class="word" aria-hidden="true">PhenoAI</div>
     </div>`;
   document.body.append(f);
 }
 
+// ---- toasts --------------------------------------------------------------------
 let toastHost;
-export function toast(message, { error = false, ms = 3800 } = {}) {
+export function toast(message, { error = false, ms = 3800, action = null } = {}) {
   if (!toastHost) {
     toastHost = document.createElement('div');
     toastHost.className = 'toasts';
@@ -116,19 +118,131 @@ export function toast(message, { error = false, ms = 3800 } = {}) {
   }
   const el = document.createElement('div');
   el.className = `toast${error ? ' error' : ''}`;
-  el.textContent = message;
+  el.append(document.createTextNode(message));
+  const close = () => { el.classList.add('leaving'); setTimeout(() => el.remove(), 220); };
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = action.label;
+    b.onclick = () => { action.run(); close(); };
+    el.append(b);
+  }
   toastHost.append(el);
-  setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 240); }, ms);
+  setTimeout(close, action ? ms + 2000 : ms);
+}
+
+// ---- tooltips: the first waits, the next ones open at once --------------------------
+let tipEl = null;
+let tipTimer = 0;
+let warmUntil = 0;
+function tipShow(target) {
+  const text = target.getAttribute('data-tip');
+  if (!text) return;
+  if (!tipEl) { tipEl = document.createElement('div'); tipEl.className = 'tip'; tipEl.setAttribute('role', 'tooltip'); document.body.append(tipEl); }
+  const kbd = target.getAttribute('data-kbd');
+  tipEl.innerHTML = `${esc(text)}${kbd ? `<kbd>${esc(kbd)}</kbd>` : ''}`;
+  const r = target.getBoundingClientRect();
+  tipEl.classList.remove('show');
+  tipEl.style.left = '0px'; tipEl.style.top = '0px';
+  const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+  const below = r.top < th + 16;
+  const x = Math.min(innerWidth - tw - 8, Math.max(8, r.left + r.width / 2 - tw / 2));
+  const y = below ? r.bottom + 8 : r.top - th - 8;
+  tipEl.style.left = `${x}px`; tipEl.style.top = `${y}px`;
+  tipEl.style.setProperty('--origin', below ? 'top center' : 'bottom center');
+  requestAnimationFrame(() => tipEl.classList.add('show'));
+}
+function tipHide() {
+  clearTimeout(tipTimer);
+  if (tipEl?.classList.contains('show')) warmUntil = performance.now() + 300;
+  tipEl?.classList.remove('show');
+}
+document.addEventListener('pointerover', (e) => {
+  const t = e.target.closest?.('[data-tip]');
+  if (!t || e.pointerType === 'touch') return;
+  clearTimeout(tipTimer);
+  if (performance.now() < warmUntil || tipEl?.classList.contains('show')) tipShow(t);
+  else tipTimer = setTimeout(() => tipShow(t), 500);
+});
+document.addEventListener('pointerout', (e) => { if (e.target.closest?.('[data-tip]')) tipHide(); });
+document.addEventListener('focusin', (e) => { const t = e.target.closest?.('[data-tip]'); if (t && t.matches(':focus-visible')) tipShow(t); });
+document.addEventListener('focusout', tipHide);
+document.addEventListener('pointerdown', tipHide, true);
+
+// ---- segmented thumbs and tab ink that slide instead of jumping -----------------------
+export function enhance(root = document) {
+  root.querySelectorAll('.seg').forEach((seg) => {
+    let thumb = seg.querySelector(':scope > .seg-thumb');
+    if (!thumb) { thumb = document.createElement('span'); thumb.className = 'seg-thumb'; thumb.setAttribute('aria-hidden', 'true'); seg.prepend(thumb); }
+    const place = (instant) => {
+      const on = seg.querySelector('button[aria-pressed="true"]');
+      if (!on) { thumb.style.opacity = '0'; return; }
+      if (instant) thumb.style.transition = 'none';
+      thumb.style.opacity = '1';
+      thumb.style.width = `${on.offsetWidth}px`;
+      thumb.style.transform = `translateX(${on.offsetLeft}px)`;
+      if (instant) { thumb.offsetWidth; thumb.style.transition = ''; }
+    };
+    if (!seg._seg) {
+      seg._seg = true;
+      seg.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b || !seg.contains(b) || seg.dataset.manual != null) return;
+        seg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        place(false);
+      });
+      new ResizeObserver(() => place(true)).observe(seg);
+    }
+    place(true);
+  });
+  root.querySelectorAll('.tabs').forEach((tabs) => {
+    let ink = tabs.querySelector(':scope > .ink');
+    if (!ink) { ink = document.createElement('span'); ink.className = 'ink'; ink.setAttribute('aria-hidden', 'true'); tabs.append(ink); }
+    const on = tabs.querySelector('[aria-selected="true"]');
+    if (on) ink.style.transform = `translateX(${on.offsetLeft}px) scaleX(${on.offsetWidth})`;
+  });
+  root.querySelectorAll('input.range').forEach(fillRange);
+}
+
+export function fillRange(r) {
+  const lo = +r.min || 0, hi = +r.max || 100;
+  r.style.setProperty('--fill', `${((+r.value - lo) / (hi - lo)) * 100}%`);
+  if (!r._fill) { r._fill = true; r.addEventListener('input', () => fillRange(r)); }
+}
+
+/** Shake a control that holds a wrong value, and mark it invalid. */
+export function shake(el) {
+  if (!el) return;
+  el.classList.remove('shake');
+  void el.offsetWidth;
+  el.classList.add('shake');
+  el.addEventListener('animationend', () => el.classList.remove('shake'), { once: true });
 }
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const debounce = (fn, ms = 200) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
-/** Form delivery shared by the contact, feedback and contribution forms. */
+/** fetch with a timeout, so a slow service never hangs the page. */
+export async function fetchWithTimeout(url, { timeout = 20000, ...opts } = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    return await fetch(url, { ...opts, signal: opts.signal || ctrl.signal });
+  } catch (err) {
+    if (err.name === 'AbortError') throw new Error(`${new URL(url, location.href).host} did not answer within ${Math.round(timeout / 1000)} s.`);
+    throw err;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Form delivery shared by the contact, feedback and camera forms. */
 export async function sendForm(subject, fields) {
-  const res = await fetch(CONFIG.formEndpoint, {
+  const res = await fetchWithTimeout(CONFIG.formEndpoint, {
+    timeout: 15000,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ _subject: subject, _template: 'table', _captcha: 'false', ...fields }),

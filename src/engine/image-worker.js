@@ -2,7 +2,7 @@
 // measurement, registration and classification requests against them.
 
 import { readExif } from './exif.js';
-import { quality, rasterPolygon, autoRois, decodeMask, encodeMask } from './pixels.js';
+import { quality, rasterPolygon, autoRois, decodeMask, encodeMask, vegetationMask, kmeansRegions, suggestRegions, majority } from './pixels.js';
 import { decodeNdviImage, edgeMap, registerShift, pixelFeatures, trainClassifier, classify, smoothLabels } from './vision.js';
 
 const store = new Map(); // id -> { rgb, w, h, type, ndvi? }
@@ -192,64 +192,78 @@ self.onmessage = async (e) => {
     return;
   }
 
-  if (msg.type === 'train') {
-    // brush strokes on the reference -> classifier -> per-frame target masks -> stable pixels -> zones
-    const ref = store.get(msg.refId);
-    if (!ref) return self.postMessage({ type: 'trained', token: msg.token, error: 'Reference not loaded.' });
+  if (msg.type === 'segment') {
+    // PhenoAI's two steps in the browser: a vegetation (or target species) mask, then
+    // k-means regions inside it. Runs on a sharper copy of the reference frame.
+    const post = (done, total, label) => self.postMessage({ type: 'segment-progress', token: msg.token, done, total, label });
+    let ref;
+    try {
+      const blob = msg.src instanceof Blob ? msg.src : await (await fetch(msg.src)).blob();
+      ref = await decode(blob, msg.width || 320);
+    } catch (err) {
+      return self.postMessage({ type: 'segmented', token: msg.token, error: `Reference frame not readable: ${err?.message || err}` });
+    }
     const { w, h } = ref;
-    const feats = pixelFeatures(ref.rgb, w, h);
-    const picks = [];
-    const labels = [];
-    for (const s of msg.strokes) {
-      const rad = Math.max(1, s.radius * w);
-      for (const [nx, ny] of s.points) {
-        const cx = nx * w, cy = ny * h;
-        for (let y = Math.floor(cy - rad); y <= cy + rad; y++) for (let x = Math.floor(cx - rad); x <= cx + rad; x++) {
-          if (x < 0 || y < 0 || x >= w || y >= h || (x - cx) ** 2 + (y - cy) ** 2 > rad * rad) continue;
-          picks.push(y * w + x); labels.push(s.cls);
+    let mask, classMap = null;
+    post(1, 4, 'Finding vegetation');
+    if (msg.method === 'trained') {
+      const feats = pixelFeatures(ref.rgb, w, h);
+      const uniq = new Map();
+      for (const s of msg.strokes) {
+        const rad = Math.max(1, s.radius * w);
+        for (const [nx, ny] of s.points) {
+          const cx = nx * w, cy = ny * h;
+          for (let y = Math.floor(cy - rad); y <= cy + rad; y++) for (let x = Math.floor(cx - rad); x <= cx + rad; x++) {
+            if (x < 0 || y < 0 || x >= w || y >= h || (x - cx) ** 2 + (y - cy) ** 2 > rad * rad) continue;
+            uniq.set(y * w + x, s.cls);
+          }
         }
       }
-    }
-    const uniq = new Map();
-    picks.forEach((p, i) => uniq.set(p, labels[i]));
-    let idx = [...uniq.keys()];
-    if (idx.length > 4000) idx = idx.filter((_, i) => i % Math.ceil(idx.length / 4000) === 0);
-    const lab = idx.map((i) => uniq.get(i));
-    if (new Set(lab).size < 2) return self.postMessage({ type: 'trained', token: msg.token, error: 'Paint at least two classes.' });
-    const F = feats.F;
-    const X = new Float32Array(idx.length * F);
-    idx.forEach((p, j) => X.set(feats.X.subarray(p * F, p * F + F), j * F));
-    const model = trainClassifier(X, lab, F);
-    const refLabels = smoothLabels(classify(model, feats.X, w * h), w, h);
-
-    const frames = msg.frameIds.map((id) => [id, store.get(id)]).filter(([, im]) => im && im.w === w && im.h === h);
-    const freq = new Uint16Array(w * h);
-    let k = 0;
-    for (const [id, im] of frames) {
-      const lbl = smoothLabels(classify(model, pixelFeatures(im.rgb, w, h).X, w * h), w, h);
-      const s = msg.follow ? shifts.get(id) : null;
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        // map back into reference geometry when the camera moved
-        const sx = s ? x + s.dx : x, sy = s ? y + s.dy : y;
-        if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
-        if (lbl[sy * w + sx] === 0) freq[y * w + x]++;
+      let idx = [...uniq.keys()];
+      if (idx.length > 6000) idx = idx.filter((_, i) => i % Math.ceil(idx.length / 6000) === 0);
+      const lab = idx.map((i) => uniq.get(i));
+      if (new Set(lab).size < 2) return self.postMessage({ type: 'segmented', token: msg.token, error: 'Paint at least two classes: the target and the background.' });
+      const F = feats.F;
+      const X = new Float32Array(idx.length * F);
+      idx.forEach((p, j) => X.set(feats.X.subarray(p * F, p * F + F), j * F));
+      post(2, 4, 'Training the pixel classifier');
+      const model = trainClassifier(X, lab, F);
+      classMap = smoothLabels(classify(model, feats.X, w * h), w, h);
+      mask = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) mask[i] = classMap[i] === 0 ? 1 : 0;
+      // keep only pixels that stay target through the green season (mixed pixels drop out)
+      const frames = (msg.frameIds || []).map((id) => [id, store.get(id)]).filter(([, im]) => im);
+      if (msg.stability > 0 && frames.length >= 4) {
+        const sw = frames[0][1].w, sh = frames[0][1].h;
+        const freq = new Uint16Array(sw * sh);
+        let k = 0;
+        for (const [id, im] of frames) {
+          if (im.w !== sw || im.h !== sh) continue;
+          const lbl = smoothLabels(classify(model, pixelFeatures(im.rgb, sw, sh).X, sw * sh), sw, sh);
+          const s = msg.follow ? shifts.get(id) : null;
+          for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+            const sx = s ? x + s.dx : x, sy = s ? y + s.dy : y;
+            if (sx < 0 || sy < 0 || sx >= sw || sy >= sh) continue;
+            if (lbl[sy * sw + sx] === 0) freq[y * sw + x]++;
+          }
+          if (++k % 8 === 0) post(2 + k / frames.length, 4, `Checking ${k} of ${frames.length} green-season frames`);
+        }
+        const need = Math.ceil(frames.length * msg.stability);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const f = freq[Math.min(sh - 1, Math.floor((y / h) * sh)) * sw + Math.min(sw - 1, Math.floor((x / w) * sw))];
+          if (f < need) mask[y * w + x] = 0;
+        }
+        mask = majority(mask, w, h);
       }
-      if (++k % 10 === 0) self.postMessage({ type: 'train-progress', token: msg.token, done: k, total: frames.length });
+    } else {
+      mask = vegetationMask(ref.rgb, w, h).mask;
     }
-    const need = Math.max(1, Math.ceil(frames.length * (msg.stability ?? 0.8)));
-    const stable = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) stable[i] = freq[i] >= need ? 1 : 0;
-    // split the stable target area into zones with k-means on position, reusing autoRois' clustering
-    const fake = new Uint8Array(w * h * 3);
-    for (let i = 0; i < w * h; i++) { fake[i * 3 + 1] = stable[i] ? 200 : 0; }
-    const z = autoRois(fake, w, h, msg.k || 1);
-    const freqBytes = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) freqBytes[i] = frames.length ? Math.round((freq[i] / frames.length) * 255) : 0;
+    post(3, 4, `Splitting into ${msg.k} regions`);
+    const { labels, clusters } = kmeansRegions(mask, ref.rgb, w, h, msg.k || 5, { colourWeight: msg.colourWeight ?? 0.25 });
+    const share = mask.reduce((a, b) => a + b, 0) / (w * h);
     self.postMessage({
-      type: 'trained', token: msg.token, w, h,
-      refLabels, freq: freqBytes, stable: encodeMask(stable), stableShare: stable.reduce((a, b) => a + b, 0) / (w * h),
-      zones: (msg.k > 1 ? z.zones : [{ mask: stable, share: stable.reduce((a, b) => a + b, 0) / (w * h) }]).map((q) => ({ rle: encodeMask(q.mask), share: q.share })),
-      frames: frames.length,
-    }, [refLabels.buffer, freqBytes.buffer]);
+      type: 'segmented', token: msg.token, w, h, share, labels, classMap, clusters, suggested: suggestRegions(clusters, msg.k || 5),
+    }, [labels.buffer, ...(classMap ? [classMap.buffer] : [])]);
+    return;
   }
 };

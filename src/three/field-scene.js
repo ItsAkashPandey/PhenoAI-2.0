@@ -4,7 +4,8 @@
 
 import * as THREE from 'three';
 
-const SOIL = new THREE.Color('#3b2f24');
+const SOIL = new THREE.Color('#b9a588');
+const SKY = '#e7ebe8';
 const STAGES = [
   [0.0, new THREE.Color('#6e5a3f'), 0.12],
   [0.18, new THREE.Color('#8fbf56'), 0.45],
@@ -26,7 +27,7 @@ function stage(g) {
   return [STAGES[STAGES.length - 1][1].clone(), STAGES[STAGES.length - 1][2]];
 }
 
-export function createFieldScene(canvas, { curve, onFrame, reduced = false } = {}) {
+export function createFieldScene(canvas, { curve, onFrame, reduced = false, start = null, stageAt = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(1.75, devicePixelRatio || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -34,15 +35,15 @@ export function createFieldScene(canvas, { curve, onFrame, reduced = false } = {
   renderer.toneMappingExposure = 1.05;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#0a0c0b');
-  scene.fog = new THREE.Fog('#0a0c0b', 22, 52);
+  scene.background = new THREE.Color(SKY);
+  scene.fog = new THREE.Fog(SKY, 20, 44);
 
   const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 120);
   camera.position.set(15, 9.5, 17);
   const target = new THREE.Vector3(-5.2, -0.6, -0.5);
 
-  scene.add(new THREE.HemisphereLight('#dfe9d8', '#20160e', 1.25));
-  const sun = new THREE.DirectionalLight('#fff1d6', 2.1);
+  scene.add(new THREE.HemisphereLight('#f4f7f2', '#6b5a44', 1.5));
+  const sun = new THREE.DirectionalLight('#fff4e0', 2.2);
   sun.position.set(-8, 14, 6);
   scene.add(sun);
 
@@ -98,13 +99,13 @@ export function createFieldScene(canvas, { curve, onFrame, reduced = false } = {
   const pts = [];
   for (const [x, z] of roi) pts.push(lens.x, lens.y, lens.z, x, 0.05, z);
   fov.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  const fovLines = new THREE.LineSegments(fov, new THREE.LineBasicMaterial({ color: '#9fe0b5', transparent: true, opacity: 0.35 }));
+  const fovLines = new THREE.LineSegments(fov, new THREE.LineBasicMaterial({ color: '#0f6b3a', transparent: true, opacity: 0.45 }));
   scene.add(fovLines);
   const roiGeo = new THREE.BufferGeometry().setFromPoints(roi.map(([x, z]) => new THREE.Vector3(x, 1.25, z)));
-  const roiLine = new THREE.LineLoop(roiGeo, new THREE.LineBasicMaterial({ color: '#b8f3cb', transparent: true, opacity: 0.9 }));
+  const roiLine = new THREE.LineLoop(roiGeo, new THREE.LineBasicMaterial({ color: '#0f6b3a', transparent: true, opacity: 0.9 }));
   scene.add(roiLine);
   const shape = new THREE.Shape(roi.map(([x, z]) => new THREE.Vector2(x, -z)));
-  const roiFill = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: '#7fe0a2', transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide }));
+  const roiFill = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: '#16a34a', transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }));
   roiFill.rotation.x = -Math.PI / 2;
   roiFill.position.y = 1.24;
   scene.add(roiFill);
@@ -119,7 +120,7 @@ export function createFieldScene(canvas, { curve, onFrame, reduced = false } = {
   let peakIdx = 0;
   for (let i = 0; i < n; i++) if (curve[i] > curve[peakIdx]) peakIdx = i;
   const lo = Math.min(...curve), hi = Math.max(...curve);
-  const phaseOf = (p) => {
+  const phaseOf = stageAt ? (p) => stageAt(((p % 1) + 1) % 1) : (p) => {
     // map the curve to the stage ramp: rising half -> 0..0.5, falling half -> 0.5..1
     const v = (sample(p) - lo) / (hi - lo);
     const atPeak = (((p % 1) + 1) % 1) * (n - 1) <= peakIdx;
@@ -170,26 +171,28 @@ export function createFieldScene(canvas, { curve, onFrame, reduced = false } = {
   let running = false;
   let raf = 0;
   let last = performance.now();
-  let p = (peakIdx / (n - 1)) - 0.22;
+  let p = start ?? (peakIdx / (n - 1)) - 0.22;
   const yearSeconds = 26;
+  let holdUntil = 0; // a drag pauses the clock for a few seconds
 
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    if (!reduced) p += dt / yearSeconds;
+    if (!reduced && now > holdUntil) p += dt / yearSeconds;
     pointer.sx += (pointer.x - pointer.sx) * 0.04;
     pointer.sy += (pointer.y - pointer.sy) * 0.04;
     const ang = 0.5 + pointer.sx * 0.1 + (reduced ? 0 : Math.sin(now / 9000) * 0.04);
     camera.position.set(target.x + Math.sin(ang) * 27, 11.5 - pointer.sy * 1.1, target.z + Math.cos(ang) * 27);
     camera.lookAt(target);
     paint(p);
-    roiLine.material.opacity = 0.7 + Math.sin(now / 600) * 0.2;
+    roiLine.material.opacity = 0.8;
     renderer.render(scene, camera);
     onFrame?.(((p % 1) + 1) % 1, sample(p));
     if (running) raf = requestAnimationFrame(frame);
   }
 
   const api = {
+    setProgress(q, hold = 4000) { p = q; holdUntil = performance.now() + hold; if (!running) frame(performance.now()); },
     start() { if (running || reduced) { if (reduced) frame(performance.now()); return; } running = true; last = performance.now(); raf = requestAnimationFrame(frame); },
     stop() { running = false; cancelAnimationFrame(raf); },
     dispose() {

@@ -10,6 +10,8 @@ export const INDEX_DEFS = {
   bcc: { name: 'BCC', long: 'Blue chromatic coordinate', formula: 'B / (R + G + B)' },
   exg: { name: 'ExG', long: 'Excess green', formula: '2g − r − b' },
   grvi: { name: 'GRVI', long: 'Green–red vegetation index', formula: '(G − R) / (G + R)' },
+  vci: { name: 'VCI', long: 'Vegetation contrast index', formula: 'G / (R + B)' },
+  rgbvi: { name: 'RGBVI', long: 'Red green blue vegetation index', formula: '(G² − B·R) / (G² + B·R)' },
   ndvi_cam: { name: 'Camera NDVI', long: 'NDVI from paired RGB + IR frames', formula: '(NIR − R) / (NIR + R)' },
   ndvi_img: { name: 'NDVI image', long: 'Mean of the camera’s NDVI frame', formula: 'decoded from its colour bar' },
 };
@@ -18,7 +20,7 @@ function indices(r, g, b) {
   const s = r + g + b;
   if (!(s > 0)) return null;
   const gcc = g / s, rcc = r / s, bcc = b / s;
-  return { gcc, rcc, bcc, exg: 2 * gcc - rcc - bcc, grvi: (g - r) / (g + r || 1) };
+  return { gcc, rcc, bcc, exg: 2 * gcc - rcc - bcc, grvi: (g - r) / (g + r || 1), vci: g / (r + b || 1), rgbvi: (g * g - b * r) / (g * g + b * r || 1) };
 }
 
 /**
@@ -75,7 +77,7 @@ export function buildTable(items, measured, rois, { calibrate = true } = {}) {
 }
 
 export function availableIndices(rows) {
-  const keys = ['gcc', 'rcc', 'bcc', 'exg', 'grvi', 'gcc_cal', 'rcc_cal', 'bcc_cal', 'exg_cal', 'grvi_cal', 'ndvi_cam', 'ndvi_cam_cal', 'ndvi_img'];
+  const keys = ['gcc', 'rcc', 'bcc', 'exg', 'grvi', 'vci', 'rgbvi', 'gcc_cal', 'rcc_cal', 'bcc_cal', 'exg_cal', 'grvi_cal', 'vci_cal', 'rgbvi_cal', 'ndvi_cam', 'ndvi_cam_cal', 'ndvi_img'];
   return keys.filter((k) => rows.some((r) => Number.isFinite(r[k])));
 }
 
@@ -102,9 +104,7 @@ export function dailySummary(rows, keys) {
       const mean = s.reduce((a, b) => a + b, 0) / s.length;
       out[`${k}_mean`] = mean;
       out[`${k}_std`] = Math.sqrt(s.reduce((a, b) => a + (b - mean) ** 2, 0) / s.length);
-      out[`${k}_50`] = quantile(s, 0.5);
-      out[`${k}_75`] = quantile(s, 0.75);
-      out[`${k}_90`] = quantile(s, 0.9);
+      for (const q of [5, 10, 25, 50, 75, 90, 95]) out[`${k}_${q}`] = quantile(s, q / 100);
     }
     return out;
   });

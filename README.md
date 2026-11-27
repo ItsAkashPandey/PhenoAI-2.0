@@ -12,13 +12,14 @@ Browser version of [PhenoAI](https://github.com/ItsAkashPandey/phenoAI-package)
 
 | Step | What happens |
 |---|---|
-| Files | Camera, image type (RGB, IR, NDVI, Color) and capture time from each file name, EXIF as a fallback; frames from one capture are paired. |
-| Clean | Dark, overexposed, blurred, foggy and snowy frames flagged against the camera's own medians; hours-of-day window. |
-| AOI | Drawn polygons, or a stroke-trained pixel classifier that keeps pixels stable across the season and splits them into k-means zones. Camera shifts are detected and areas follow them. A white reference panel can be marked for calibration. |
-| Extract | GCC, RCC, BCC, ExG, GRVI, camera NDVI (RGB + IR) and NDVI decoded from colour-bar frames; raw and panel-calibrated; per-image and daily tables; Excel export. |
-| Fit | Double logistic (Beck), double logistic with greendown (Elmore), piecewise logistic (Zhang), asymmetric Gaussian, single logistic, penalised spline (GAM) and Savitzky–Golay, ranked by AICc. Automatic seasons cut at troughs, so double cropping and cross-year seasons work. Parameters can be moved by hand. |
-| Phenology | Green-up onset, 10–90% threshold dates, steepest change, maturity, peak, senescence, dormancy, length of season, rates and integrated greenness, with bootstrap intervals; ERA5 weather, MODIS NDVI/EVI/GPP/LAI and flux files overlaid with lagged correlation. |
+| Load | Stream a PhenoAI station archive by date range, drop a folder of your own frames, or open a daily series. Camera, image type (RGB, IR, NDVI, Color) and capture time come from the file name, EXIF as a fallback; frames from one capture are paired. |
+| Clean | Dark, overexposed, blurred, foggy and snowy frames flagged against the camera's own medians, or with the PhenoAI paper thresholds. Any frame can be kept or removed by hand. |
+| Area | Polygons and rectangles with handles, or the PhenoAI segmentation: a vegetation mask (excess green and Otsu, or a classifier trained on painted examples with a season-stability filter), k-means regions (k = 5 for forest, 20 for crops) and region picking with central suggestions. White panel, camera-shift tracking. |
+| Extract | GCC, RCC, BCC, ExG, GRVI, VCI, RGBVI, camera NDVI and decoded NDVI, raw and panel calibrated; daily 5th to 95th percentiles; optional 3, 5 or 15 day moving mean; Excel and CSV. |
+| Fit | Seven models ranked by AICc, automatic seasons for double cropping and cross-year seasons, parameter sliders with standard errors and intervals, residuals. |
+| Phenology | Every phenophase with bootstrap intervals; ERA5, NASA POWER and MODIS (NDVI, EVI, GPP, LAI, FPAR, LST, ET) beside the curve with lag correlation; nearest AmeriFlux and PhenoCam sites. |
 
+Every edit can be undone with Ctrl+Z. The settings and results panels resize by dragging their edges.
 
 ## Data the site carries
 
@@ -43,9 +44,13 @@ npm run build    # static site in dist/
 ```
 
 The site is plain JavaScript modules built with Vite, with three.js for the
-landing scene, MapLibre GL for the map and GSAP for the scroll sequence. The
-numerical engine in `src/engine/` has no dependencies and runs in web workers
-and in Node.
+field on the home page (loaded only when that section comes into view), MapLibre GL
+for the map and Phosphor for icons. The numerical engine in `src/engine/` has no
+dependencies and runs in web workers and in Node.
+
+Photos are served as AVIF with WebP fallback (`tools/convert_images.py`). The 3D
+icons are rendered once with three.js (`tools/icons/`) and shipped as small images.
+Add `?perf` to any page address to see LCP, CLS and INP measured in your browser.
 
 Forms post to the inbox set in `src/config.js` through FormSubmit; the first
 submission sends a one-time confirmation mail to that address.

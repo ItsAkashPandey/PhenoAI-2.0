@@ -3,24 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Register a camera · PhenoAI 2.0</title>
+  <title>Add a camera | PhenoAI 2.0</title>
   <meta name="description" content="Register a phenocam site with its location and a link to the images." />
-  <meta name="theme-color" content="#f5f4ef" />
+  <meta name="theme-color" content="#ffffff" />
   <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
-  <meta property="og:title" content="Register a camera · PhenoAI 2.0" />
+  <meta property="og:title" content="Add a camera | PhenoAI 2.0" />
   <meta property="og:image" content="../og.jpg" />
 </head>
 <body class="page">
   <main id="main">
     <header class="page-head wrap">
-      <p class="eyebrow">Contribute</p>
-      <h1 class="h1">Register a phenocam</h1>
-      <p class="lead">Any fixed camera pointed at vegetation. Send the location and a link to the images. After a check, the site is listed on the map.</p>
+      <h1 class="heading-1 page-title">Add your phenocam</h1>
+      <p class="body-lg">Any fixed camera pointed at vegetation. Send the location and a link to the images. After a check, the site is listed on the map and its images can be processed in the Studio.</p>
     </header>
     <div class="wrap page-grid">
       <form class="form" id="contrib" novalidate>
         <fieldset>
-          <legend class="h3">Contact</legend>
+          <legend class="heading-6">Contact</legend>
           <div class="row2">
             <label class="field"><span>Name</span><input class="input" name="name" autocomplete="name" required><small class="error"></small></label>
             <label class="field"><span>Email</span><input class="input" name="email" type="email" autocomplete="email" required><small class="error"></small></label>
@@ -32,7 +31,7 @@
         </fieldset>
 
         <fieldset>
-          <legend class="h3">Site</legend>
+          <legend class="heading-6">Site</legend>
           <label class="field"><span>Site name</span><input class="input" name="site" required placeholder="e.g. Upper meadow tower"><small class="error"></small></label>
           <div class="row3">
             <label class="field"><span>Latitude</span><input class="input mono" name="lat" inputmode="decimal" required placeholder="29.9315"><small class="error"></small></label>
@@ -58,14 +57,14 @@
         </fieldset>
 
         <fieldset>
-          <legend class="h3">Images</legend>
+          <legend class="heading-6">Images</legend>
           <label class="field"><span>Image folder link</span><input class="input" name="link" type="url" required placeholder="https://… (Google Drive, Dropbox, OneDrive, Zenodo, S3)"><small class="error"></small>
             <small class="hint">Set sharing to “anyone with the link can view”.</small></label>
           <div class="field"><span>Sample images <em>optional</em></span>
             <label class="drop-sm" id="samples"><input type="file" accept="image/*" multiple hidden><span>Choose up to 6 images from different seasons</span></label>
             <div class="sample-grid" id="sample-grid"></div><small class="hint" id="sample-note"></small></div>
           <div class="field"><span>Licence</span>
-            <div class="seg seg-fill" role="radiogroup" id="licence">
+            <div class="seg fill" role="radiogroup" id="licence">
               <button type="button" aria-pressed="true" data-v="CC BY 4.0">CC BY 4.0</button><button type="button" aria-pressed="false" data-v="CC0">CC0</button><button type="button" aria-pressed="false" data-v="Ask first">Ask before reuse</button>
             </div>
             <small class="hint">CC BY 4.0: free reuse with credit. Used by most phenology networks.</small></div>
@@ -77,21 +76,21 @@
           <label class="check"><input type="checkbox" name="people" required><span>The images show no identifiable people.</span></label>
           <small class="error" id="agree-err"></small>
         </fieldset>
-        <div class="form-foot"><button class="btn accent" type="submit" id="send">Register camera</button><p class="small muted" id="form-status" role="status"></p></div>
+        <div class="form-foot"><button class="btn lg accent" type="submit" id="send">Send camera details</button><p class="small muted" id="form-status" role="status"></p></div>
       </form>
 
       <aside class="side">
         <div class="side-card">
-          <h2 class="h3">After you send</h2>
-          <ol class="steps-list">
-            <li><b>Check.</b> We test file names, dates and image quality with the Studio.</li>
-            <li><b>Reply.</b> You get an email with a draft area of interest.</li>
-            <li><b>Listing.</b> The site appears on the map with your name and licence.</li>
+          <h2 class="heading-6">After you send</h2>
+          <ol class="plain-list">
+            <li><b>We check</b> file names, dates and image quality with the Studio.</li>
+            <li><b>You get an email</b> with a draft area of interest.</li>
+            <li><b>The site appears</b> on the map with your name and licence.</li>
           </ol>
         </div>
         <div class="side-card">
-          <h2 class="h3">Camera setup</h2>
-          <ul class="steps-list"><li>Tilt 20–30° below the horizon</li><li>Keep a white panel in view</li><li>Fix white balance and exposure</li><li>Do not move the mount</li></ul><p class="small">Details: <a class="link" href="https://phenocam.nau.edu/webcam/tools/" rel="noopener">PhenoCam Network guidelines</a>.</p>
+          <h2 class="heading-6">Camera setup</h2>
+          <ul class="plain-list"><li>Tilt 20–30° below the horizon</li><li>Keep a white panel in view</li><li>Fix white balance and exposure</li><li>Do not move the mount</li></ul><p class="small">Details: <a class="link" href="https://phenocam.nau.edu/webcam/tools/" rel="noopener">PhenoCam Network guidelines</a>.</p>
         </div>
       </aside>
     </div>

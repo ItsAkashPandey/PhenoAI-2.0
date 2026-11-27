@@ -81,3 +81,27 @@ test('parameter standard errors shrink with less noise and cover the truth', asy
   assert.ok(noisy.se[3] > clean.se[3], 'SOS midpoint SE should grow with noise');
   assert.ok(noisy.ci[3][0] < 90 && noisy.ci[3][1] > 90, `CI ${noisy.ci[3]} should cover 90`);
 });
+
+test('vegetation mask and k-means regions follow the PhenoAI recipe; suggestions stay central', async () => {
+  const { vegetationMask, kmeansRegions, suggestRegions } = await import('../src/engine/pixels.js');
+  const w = 120, h = 90, rgb = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 3;
+    const crop = y > 20 && x > 10 && x < 110; // green field under a grey sky
+    rgb[i] = crop ? 70 : 150; rgb[i + 1] = crop ? 150 + ((x * 7 + y * 3) % 20) : 150; rgb[i + 2] = crop ? 60 : 160;
+  }
+  const { mask } = vegetationMask(rgb, w, h);
+  const share = mask.reduce((a, b) => a + b, 0) / (w * h);
+  assert.ok(share > 0.6 && share < 0.8, `vegetation share ${share}`);
+  for (let i = 0; i < w * h; i++) if (Math.floor(i / w) < 18) assert.equal(mask[i], 0, 'sky is not vegetation');
+  const { labels, clusters } = kmeansRegions(mask, rgb, w, h, 20, { colourWeight: 0 });
+  assert.equal(clusters.length, 20);
+  assert.ok(clusters.every((c) => c.n > 0), 'every region has pixels');
+  for (let i = 0; i < w * h; i++) if (!mask[i]) assert.equal(labels[i], 255);
+  const picks = suggestRegions(clusters, 20);
+  assert.equal(picks.length, 4, 'k = 20 keeps four regions, as in the wheat study');
+  for (const id of picks) {
+    const c = clusters[id];
+    assert.ok(Math.abs(c.cx - 0.5) < 0.3 && c.edge < 0.2, `region ${id} is central`);
+  }
+});

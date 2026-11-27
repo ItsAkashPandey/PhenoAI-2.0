@@ -125,11 +125,8 @@ function otsu(values) {
   return lo + ((th + 0.5) / bins) * (hi - lo);
 }
 
-/**
- * Vegetation mask by excess-green + Otsu, split into k spatial zones by
- * k-means — the browser counterpart of PhenoAI's segmentation + clustering step.
- */
-export function autoRois(rgb, w, h, k = 3) {
+/** Vegetation pixels by normalised excess green, Otsu threshold and one majority pass. */
+export function vegetationMask(rgb, w, h) {
   const n = w * h;
   const exg = new Float32Array(n);
   for (let i = 0, p = 0; i < n; i++, p += 3) {
@@ -137,56 +134,117 @@ export function autoRois(rgb, w, h, k = 3) {
     exg[i] = (2 * rgb[p + 1] - rgb[p] - rgb[p + 2]) / s;
   }
   const th = otsu(exg);
-  let veg = new Uint8Array(n);
+  const veg = new Uint8Array(n);
   for (let i = 0; i < n; i++) veg[i] = exg[i] > th ? 1 : 0;
-  // one majority pass to remove speckle
-  const clean = new Uint8Array(n);
-  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-    let c = 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) c += veg[(y + dy) * w + x + dx];
-    clean[y * w + x] = c >= 5 ? 1 : 0;
-  }
-  veg = clean;
-  const idx = [];
-  for (let i = 0; i < n; i++) if (veg[i]) idx.push(i);
-  if (idx.length < 50) return { vegetation: veg, zones: [], threshold: th };
-  const feat = (i) => [(i % w) / w, Math.floor(i / w) / h];
-  // deterministic k-means++ style seeding
-  const centres = [feat(idx[Math.floor(idx.length / 2)])];
-  while (centres.length < k) {
-    let far = idx[0], fd = -1;
-    for (let j = 0; j < idx.length; j += 7) {
-      const f = feat(idx[j]);
-      const d = Math.min(...centres.map((c) => (c[0] - f[0]) ** 2 + (c[1] - f[1]) ** 2));
-      if (d > fd) { fd = d; far = idx[j]; }
-    }
-    centres.push(feat(far));
-  }
-  const label = new Uint8Array(n).fill(255);
-  for (let iter = 0; iter < 12; iter++) {
-    const acc = centres.map(() => [0, 0, 0]);
-    for (const i of idx) {
-      const f = feat(i);
-      let bi = 0, bd = Infinity;
-      centres.forEach((c, ci) => {
-        const d = (c[0] - f[0]) ** 2 + (c[1] - f[1]) ** 2;
-        if (d < bd) { bd = d; bi = ci; }
-      });
-      label[i] = bi;
-      acc[bi][0] += f[0]; acc[bi][1] += f[1]; acc[bi][2]++;
-    }
-    centres.forEach((c, ci) => { if (acc[ci][2]) { c[0] = acc[ci][0] / acc[ci][2]; c[1] = acc[ci][1] / acc[ci][2]; } });
-  }
-  const zones = centres.map((c, ci) => {
-    const m = new Uint8Array(n);
-    let count = 0;
-    for (const i of idx) if (label[i] === ci) { m[i] = 1; count++; }
-    return { mask: m, share: count / n, centre: c };
-  }).filter((z) => z.share > 0.01).sort((a, b) => a.centre[1] - b.centre[1]);
-  return { vegetation: veg, zones, threshold: th };
+  return { mask: majority(veg, w, h), threshold: th };
 }
 
-/** Mask -> compact run-length string, for saving ROIs in project files. */
+export function majority(m, w, h) {
+  const out = new Uint8Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    let c = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) c += m[(y + dy) * w + x + dx];
+    out[y * w + x] = c >= 5 ? 1 : 0;
+  }
+  return out;
+}
+
+/**
+ * Split a vegetation mask into k regions with k-means, as in PhenoAI (k = 5 for forest
+ * canopies) and the PlanetScope wheat study (k = 20 for a crop field). Features are pixel
+ * position plus, when colourWeight > 0, chromaticity, so a region stays compact but can
+ * follow a crown or a crop strip. Returns a label image (255 = not vegetation) and stats.
+ */
+export function kmeansRegions(mask, rgb, w, h, k = 5, { colourWeight = 0.25, iterations = 16 } = {}) {
+  const idx = [];
+  for (let i = 0; i < w * h; i++) if (mask[i]) idx.push(i);
+  const labels = new Uint8Array(w * h).fill(255);
+  if (idx.length < k * 10) return { labels, clusters: [] };
+  const D = 4;
+  const F = new Float32Array(idx.length * D);
+  idx.forEach((i, j) => {
+    const p = i * 3;
+    const s = rgb[p] + rgb[p + 1] + rgb[p + 2] || 1;
+    F[j * D] = (i % w) / w;
+    F[j * D + 1] = Math.floor(i / w) / h;
+    F[j * D + 2] = (rgb[p + 1] / s - 0.33) * 4 * colourWeight;
+    F[j * D + 3] = (rgb[p] / s - 0.33) * 4 * colourWeight;
+  });
+  const dist = (j, c) => { let d = 0; for (let q = 0; q < D; q++) { const e = F[j * D + q] - c[q]; d += e * e; } return d; };
+  // k-means++ seeding with a fixed generator so results repeat
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const C = [Array.from(F.subarray(Math.floor(idx.length / 2) * D, Math.floor(idx.length / 2) * D + D))];
+  const dmin = new Float32Array(idx.length).fill(Infinity);
+  while (C.length < k) {
+    let sum = 0;
+    for (let j = 0; j < idx.length; j++) { const d = dist(j, C[C.length - 1]); if (d < dmin[j]) dmin[j] = d; sum += dmin[j]; }
+    let r = rnd() * sum, pick = 0;
+    for (let j = 0; j < idx.length; j++) { r -= dmin[j]; if (r <= 0) { pick = j; break; } }
+    C.push(Array.from(F.subarray(pick * D, pick * D + D)));
+  }
+  const lab = new Uint8Array(idx.length);
+  for (let it = 0; it < iterations; it++) {
+    const acc = C.map(() => new Float64Array(D + 1));
+    let moved = 0;
+    for (let j = 0; j < idx.length; j++) {
+      let bi = 0, bd = Infinity;
+      for (let c = 0; c < k; c++) { const d = dist(j, C[c]); if (d < bd) { bd = d; bi = c; } }
+      if (lab[j] !== bi) moved++;
+      lab[j] = bi;
+      const a = acc[bi];
+      for (let q = 0; q < D; q++) a[q] += F[j * D + q];
+      a[D]++;
+    }
+    C.forEach((c, ci) => { const a = acc[ci]; if (a[D]) for (let q = 0; q < D; q++) c[q] = a[q] / a[D]; });
+    if (it > 2 && moved < idx.length * 0.002) break;
+  }
+  const stats = C.map(() => ({ n: 0, sx: 0, sy: 0, edge: 0, g: 0 }));
+  const em = 0.03;
+  idx.forEach((i, j) => {
+    const c = lab[j];
+    labels[i] = c;
+    const x = (i % w) / w, y = Math.floor(i / w) / h;
+    const s = stats[c];
+    s.n++; s.sx += x; s.sy += y;
+    if (x < em || x > 1 - em || y < em || y > 1 - em) s.edge++;
+    const p = i * 3;
+    s.g += rgb[p + 1] / (rgb[p] + rgb[p + 1] + rgb[p + 2] || 1);
+  });
+  const clusters = stats.map((s, id) => ({
+    id, share: s.n / (w * h), cx: s.n ? s.sx / s.n : 0, cy: s.n ? s.sy / s.n : 0, edge: s.n ? s.edge / s.n : 0, gcc: s.n ? s.g / s.n : 0, n: s.n,
+  }));
+  return { labels, clusters };
+}
+
+/**
+ * Suggest regions the way the wheat study chose its four ROIs: central, away from the
+ * frame edges, large enough to average out single plants.
+ */
+export function suggestRegions(clusters, k) {
+  const want = Math.max(1, Math.round(k * 0.2));
+  const minShare = Math.max(...clusters.map((c) => c.share)) * 0.25;
+  return clusters
+    .filter((c) => c.n && c.share >= minShare)
+    .map((c) => ({ id: c.id, score: (1 - Math.hypot(c.cx - 0.5, c.cy - 0.55) / 0.75) * (1 - c.edge * 3) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, want)
+    .map((c) => c.id);
+}
+
+/** Older helper kept for the auto-detect button: vegetation then k spatial zones. */
+export function autoRois(rgb, w, h, k = 3) {
+  const { mask, threshold } = vegetationMask(rgb, w, h);
+  if (k <= 1) return { vegetation: mask, zones: [], threshold };
+  const { labels, clusters } = kmeansRegions(mask, rgb, w, h, k, { colourWeight: 0 });
+  const zones = clusters.filter((c) => c.share > 0.01).map((c) => {
+    const m = new Uint8Array(w * h);
+    for (let i = 0; i < m.length; i++) if (labels[i] === c.id) m[i] = 1;
+    return { mask: m, share: c.share, centre: [c.cx, c.cy] };
+  }).sort((a, b) => a.centre[1] - b.centre[1]);
+  return { vegetation: mask, zones, threshold };
+}
+
 export function encodeMask(mask) {
   const runs = [];
   let cur = 0, len = 0;

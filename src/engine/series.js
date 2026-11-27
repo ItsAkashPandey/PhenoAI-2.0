@@ -255,7 +255,7 @@ export function detectSeasons(points, { mode = 'auto', start = '01-01', minLengt
     const ya = dayToDate(a).getUTCFullYear();
     const yb = dayToDate(b).getUTCFullYear();
     const mon = dayToDate(a + peakIdx).toLocaleString('en', { month: 'short', timeZone: 'UTC' });
-    seasons.push({ t0: a, t1: b, label: ya === yb ? `${ya} · peak ${mon}` : `${ya}–${String(yb).slice(2)} · peak ${mon}`, complete });
+    seasons.push({ t0: a, t1: b, label: ya === yb ? `${ya}, peak ${mon}` : `${ya}–${String(yb).slice(2)}, peak ${mon}`, complete });
   }
   return seasons;
 }

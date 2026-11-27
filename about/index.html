@@ -3,19 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Method · PhenoAI 2.0</title>
+  <title>Method and data | PhenoAI 2.0</title>
   <meta name="description" content="Processing steps, indices, curve models and phenophase definitions used by PhenoAI 2.0." />
-  <meta name="theme-color" content="#f5f4ef" />
+  <meta name="theme-color" content="#ffffff" />
   <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
-  <meta property="og:title" content="Method · PhenoAI 2.0" />
+  <meta property="og:title" content="Method and data | PhenoAI 2.0" />
   <meta property="og:image" content="../og.jpg" />
 </head>
 <body class="page">
   <main id="main">
     <header class="page-head wrap">
-      <p class="eyebrow">About</p>
-      <h1 class="h1">Method and data</h1>
-      <p class="lead">PhenoAI 2.0 is the browser version of PhenoAI, a Python package for phenocam images (Kumar et al., 2025). This page lists each processing step, the formulas and the data sources.</p>
+      <h1 class="heading-1 page-title">Method and data</h1>
+      <p class="body-lg">PhenoAI 2.0 is the browser version of PhenoAI, a Python package for phenocam images (Kumar et al., 2025), with the wheat processing of the PlanetScope study (Kumar et al., 2026). This page lists each step, the formulas and the data sources.</p>
     </header>
     <div class="wrap doc">
       <nav class="toc" aria-label="On this page">
@@ -24,25 +23,26 @@
       <div class="prose">
         <section id="method">
           <h2>Steps</h2>
-          <h3>1. Files</h3>
+          <h3>1. Load</h3>
           <p>Camera name, image type and time are read from the file name, for example <code>Photo2_2026_02_10_12_15_51_ir.jpg</code> or <code>harvard_2020_06_01_120005.jpg</code>. If the name has no type, the folder name is used (RGB, IR, NDVI, Color). If it has no time, the EXIF time is used. IR and NDVI images taken within 3 minutes of an RGB image are paired with it.</p>
           <h3>2. Clean</h3>
           <div class="tbl-scroll"><table class="tbl-doc">
             <thead><tr><th>Flag</th><th>Rule</th></tr></thead>
             <tbody>
-              <tr><td>Dark</td><td>Mean brightness below 45 of 255</td></tr>
+              <tr><td>Dark</td><td>Mean brightness below 45 of 255 (70 with the PhenoAI paper preset)</td></tr>
               <tr><td>Overexposed</td><td>More than 25% of pixels at 250 or above</td></tr>
               <tr><td>Blurred</td><td>Sharpness (variance of the Laplacian) below 35% of the camera median</td></tr>
               <tr><td>Fog or haze</td><td>Contrast below 45% of the camera median and low saturation</td></tr>
-              <tr><td>Snow</td><td>More than 30% bright, colourless pixels</td></tr>
-              <tr><td>Time of day</td><td>Outside the chosen hours (default 10:00–14:00)</td></tr>
+              <tr><td>Snow</td><td>More than 30% bright, colourless pixels (15% with the paper preset)</td></tr>
+              <tr><td>Time of day</td><td>Outside the chosen hours (default 10:00 to 14:00; PhenoAI uses 08:00 to 16:00)</td></tr>
             </tbody></table></div>
-          <h3>3. Area of interest</h3>
-          <p>See the next section.</p>
+          <p>Every threshold can be changed in Clean, Thresholds, and any single frame can be kept or removed by hand.</p>
+          <h3>3. Area</h3>
+          <p>Drawn by hand or segmented. See Area of interest below.</p>
           <h3>4. Extract</h3>
           <p>Mean R, G and B inside the area are calculated for each image, then the indices:</p>
-          <div class="formula">GCC = G / (R + G + B)<br>RCC = R / (R + G + B)<br>BCC = B / (R + G + B)<br>ExG = 2·GCC − RCC − BCC<br>GRVI = (G − R) / (G + R)<br>Camera NDVI = (NIR − R) / (NIR + R)</div>
-          <p>NDVI images with a colour bar are converted back to values by matching each pixel to the bar. Daily values are the mean, standard deviation, 50th, 75th and 90th percentile of that day’s images, as in PhenoCam one-day files.</p>
+          <div class="formula">GCC = G / (R + G + B)<br>RCC = R / (R + G + B)<br>BCC = B / (R + G + B)<br>ExG = 2·GCC − RCC − BCC<br>GRVI = (G − R) / (G + R)<br>VCI = G / (R + B)<br>RGBVI = (G² − B·R) / (G² + B·R)<br>Camera NDVI = (NIR − R) / (NIR + R)</div>
+          <p>NDVI images with a colour bar are converted back to values by matching each pixel to the bar. Daily values are the mean, standard deviation and the 5th, 10th, 25th, 50th, 75th, 90th and 95th percentiles of that day’s images. The series used for fitting is the daily 90th percentile, optionally followed by a 3, 5 or 15 day moving mean.</p>
           <h3>5. Seasons and outliers</h3>
           <p>Outliers are removed with a moving median ± 3 MAD (default) or a moving IQR rule. Seasons are split at low points of the smoothed series, so two crops a year and a November–April season each stay whole. Calendar years or a custom start date are also available.</p>
           <h3>6. Fit and phenophases</h3>
@@ -52,16 +52,19 @@
         <section id="aoi">
           <h2>Area of interest</h2>
           <h3>Draw</h3>
-          <p>A polygon or rectangle, stored relative to image size. The same area is used for every image.</p>
-          <h3>Classify</h3>
-          <p>You paint examples of three classes on one image: target species, other vegetation, background. A small neural network (one hidden layer, 16 units) learns them from colour, hue and texture at 3×3 and 7×7 pixels. All features are relative to the image, so light changes have less effect. Pixel position is not used, so species are separated by appearance.</p>
-          <p>The network then labels up to 60 images from the green part of the season. Pixels labelled target in at least 70% of them are kept. k-means splits the kept pixels into zones if you ask for more than one. This removes mixed pixels at the edges of the target.</p>
-          <h3>Auto-detect</h3>
-          <p>Excess green (2G − R − B) with an Otsu threshold, then k-means zones. Uses one image only.</p>
+          <p>Polygons and rectangles, stored relative to the image size so one area fits every frame of a camera. Corners can be dragged, added at edge midpoints, deleted by double-click and nudged with the arrow keys. Every edit can be undone.</p>
+          <h3>Segment, as in PhenoAI</h3>
+          <p>PhenoAI separates the target in two steps: a vegetation mask, then k-means regions inside it (Kumar et al., 2025). The Studio does the same in the browser.</p>
+          <ol>
+            <li><b>Vegetation mask.</b> By colour, with excess green (2G − R − B) and an Otsu threshold, or by painted examples. With examples, a small neural network (one hidden layer, 16 units) learns target, other plants and background from colour, hue and texture at 3×3 and 7×7 pixels. Pixel position is not used, so species are told apart by appearance. The PhenoAI package uses a trained CNN for this step on large archives.</li>
+            <li><b>Stable pixels.</b> With painted examples, up to 48 frames from the green part of the season are classified and only pixels that are target in at least 70% of them are kept. This drops mixed pixels at crown and field edges.</li>
+            <li><b>k-means regions.</b> The mask is split into k regions from pixel position and, if you choose, colour. PhenoAI uses k = 5 for forest canopies. The wheat study used k = 20 and kept four central regions that held only canopy.</li>
+            <li><b>Pick regions.</b> The Studio suggests the central regions away from the frame edges, about a fifth of k. Click regions on the image to add or remove them, then add them as one area or one area each.</li>
+          </ol>
           <h3>Camera shift</h3>
-          <p>Each image is aligned to the reference image by cross-correlation of edge maps. A shift counts only if it is clearly better than no shift. A 5-image moving median removes single-image errors. Areas then move with the camera.</p>
+          <p>Each frame is aligned to the reference frame by cross-correlation of edge maps. A shift counts only if it is clearly better than no shift, and a 5-frame moving median removes single-frame errors. Areas then move with the camera.</p>
           <h3>White panel calibration</h3>
-          <p>Mark the white reference panel. Each colour channel in the area is divided by the same channel on the panel before indices are calculated. Images where the panel is overexposed are skipped.</p>
+          <p>Mark the white reference panel. Each colour channel in the area is divided by the same channel on the panel in the same frame before indices are calculated, R<sub>cal</sub> = R<sub>scene</sub> / R<sub>panel</sub>. Frames where the panel is overexposed are skipped.</p>
           <div class="formula">GCC<sub>cal</sub> = (G/G<sub>p</sub>) / (R/R<sub>p</sub> + G/G<sub>p</sub> + B/B<sub>p</sub>)</div>
         </section>
 
@@ -86,7 +89,7 @@
           <div class="tbl-scroll"><table class="tbl-doc">
             <thead><tr><th>Output</th><th>Definition</th></tr></thead>
             <tbody>
-              <tr><td>SOS, EOS</td><td>Date the curve crosses the chosen share of amplitude (default 50%), with separate spring and autumn baselines</td></tr>
+              <tr><td>SOS, EOS</td><td>Date the curve crosses the chosen share of amplitude, with separate spring and autumn baselines. Presets 10, 20, 25 and 50%; PhenoAI used 20% in its case study.</td></tr>
               <tr><td>10, 25, 50, 75, 90%</td><td>Same rule at fixed levels, rising and falling</td></tr>
               <tr><td>Max green-up / senescence rate</td><td>Date of the largest daily rise and fall</td></tr>
               <tr><td>Green-up, maturity, senescence, dormancy</td><td>Extremes of the rate of change of curvature (Zhang et al. 2003)</td></tr>
@@ -103,17 +106,19 @@
             <thead><tr><th>Source</th><th>Used for</th><th>Access</th></tr></thead>
             <tbody>
               <tr><td>PhenoCam Network</td><td>Site list, regions of interest, one-day GCC for 55 sites</td><td>API, copy updated weekly</td></tr>
-              <tr><td>AmeriFlux</td><td>Flux tower locations; your BASE or FLUXNET files</td><td>API; data download needs a free account</td></tr>
-              <tr><td>MODIS (ORNL DAAC)</td><td>MOD13Q1 NDVI and EVI, MOD17A2HGF GPP, MCD15A2H LAI</td><td>Web service</td></tr>
-              <tr><td>ERA5 (Open-Meteo)</td><td>Daily weather, degree days</td><td>API, CC BY 4.0</td></tr>
-              <tr><td>Basemaps</td><td>OpenFreeMap / OpenStreetMap, Sentinel-2 cloudless 2020 by EOX</td><td>Tiles</td></tr>
-              <tr><td>Tower stations</td><td>KVK Dhanauri, Sitlakhet, Simoncouche, IIT Roorkee images</td><td>Cloud storage. Research and teaching use; ask before commercial use.</td></tr>
+              <tr><td>AmeriFlux</td><td>Tower locations and the towers nearest your site; your BASE or FLUXNET files</td><td>API; data download needs a free account</td></tr>
+              <tr><td>MODIS (ORNL DAAC)</td><td>NDVI and EVI (MOD13Q1), GPP (MOD17A2HGF), LAI and FPAR (MCD15A2H), land surface temperature (MOD11A2), evapotranspiration (MOD16A2GF)</td><td>Subset web service</td></tr>
+              <tr><td>ERA5 (Open-Meteo)</td><td>Daily temperature, rain, radiation, VPD, reference ET, soil moisture; degree days</td><td>API, CC BY 4.0</td></tr>
+              <tr><td>NASA POWER</td><td>Daily PAR, solar radiation, humidity, root-zone soil wetness</td><td>API, public domain</td></tr>
+              <tr><td>Open-Meteo elevation</td><td>Site elevation from the Copernicus 90 m DEM</td><td>API</td></tr>
+              <tr><td>Basemaps</td><td>OpenFreeMap and OpenStreetMap; Sentinel-2 cloudless 2020 by EOX</td><td>Tiles</td></tr>
+              <tr><td>PhenoAI tower stations</td><td>KVK Dhanauri, Sitlakhet, Simoncouche and IIT Roorkee image archives</td><td>Cloud storage. Research and teaching use; ask before commercial use.</td></tr>
             </tbody></table></div>
         </section>
 
         <section id="privacy">
           <h2>Privacy</h2>
-          <p>Your images are processed in the browser and are not uploaded. When you add weather or MODIS data, the site latitude and longitude are sent to that service. Forms send what you type to the project email. There is no tracking.</p>
+          <p>Your images are processed in the browser and are not uploaded. When you add weather, POWER, MODIS or elevation data, the site latitude and longitude are sent to that service. Forms send what you type to the project email. There is no tracking and no cookies.</p>
         </section>
 
         <section id="cite">
@@ -127,6 +132,7 @@
   year    = {2025},
   doi     = {10.1016/j.ecoinf.2025.103134}
 }</pre><button class="btn sm ghost" type="button" id="copy-bib">Copy BibTeX</button></div>
+          <p>For the wheat processing (k-means with k = 20, panel calibration, camera NDVI), also cite Kumar et al. (2026), <a class="link" href="https://doi.org/10.1016/j.ecoinf.2026.103821" rel="noopener">Ecological Informatics 96, 103821</a>.</p>
           <p>Python package: <a class="link" href="https://github.com/ItsAkashPandey/phenoAI-package" rel="noopener">GitHub</a>, PyPI <code>phenoai-package</code>. Use it for deep-learning segmentation of large archives.</p>
         </section>
 

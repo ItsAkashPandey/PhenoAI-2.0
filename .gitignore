@@ -8,3 +8,4 @@ tools/stations.local.json
 __pycache__/
 .env
 .env.*
+tools/icons/out/

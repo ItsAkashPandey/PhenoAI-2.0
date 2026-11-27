@@ -1,267 +1,531 @@
-import { gsap } from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { mountShell, mountFooter, reducedMotion, esc } from '../shell.js';
+import { mountShell, mountFooter, reducedMotion, esc, LOGO, fetchWithTimeout } from '../shell.js';
 import { asset } from '../config.js';
-import '../styles/charts.css';
 import '../styles/home.css';
-import { TimeChart, fmtDate } from '../charts/timechart.js';
 import { dayNumber } from '../engine/series.js';
 import { analyze } from '../engine/analyze.js';
-import { MODELS } from '../engine/models.js';
+import { mountOrb } from '../studio/orb.js';
 
-gsap.registerPlugin(ScrollTrigger);
 const reduced = reducedMotion();
-const nav = mountShell({ page: '', night: true });
+mountShell({ page: '' });
 mountFooter();
 
-// the nav sits on the dark hero, then turns light
-const hero = document.querySelector('.hero');
-new IntersectionObserver(([e]) => nav.classList.toggle('on-night', e.isIntersecting), { rootMargin: `-${60}px 0px 0px 0px` }).observe(hero);
-const sources = document.querySelector('.sources');
+const getJSON = (p) => fetchWithTimeout(asset(p)).then((r) => r.json());
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fmtDay = (t) => { const d = new Date(t * 864e5); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+const whenVisible = (el, margin = '200px') => new Promise((res) => {
+  const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { io.disconnect(); res(); } }, { rootMargin: margin });
+  io.observe(el);
+});
+function watchVisible(el, cb, margin = '0px') {
+  new IntersectionObserver(([e]) => cb(e.isIntersecting), { rootMargin: margin }).observe(el);
+}
 
-
-const getJSON = (p) => fetch(asset(p)).then((r) => r.json());
-const STAGE_NAMES = ['dormant', 'green-up', 'peak', 'senescence'];
-
-// ---- data shared by the hero, the year moment and the chain previews --------------
-const kvkP = getJSON('data/stations/kvk-p2.json');
-const manifestP = getJSON('demo/kvk-p2/manifest.json');
-
-// ---- hero scene ----------------------------------------------------------------
-(async () => {
-  const st = await kvkP;
-  const pts = st.dates.map((d, i) => ({ t: dayNumber(d), v: st.gcc_90[i] }));
-  const a = dayNumber('2025-11-24'), b = dayNumber('2026-05-20');
-  const season = pts.filter((p) => p.t >= a && p.t <= b);
-  // light smoothing so the plants change smoothly
-  const curve = season.map((_, i) => {
-    const w = season.slice(Math.max(0, i - 3), i + 4);
-    return w.reduce((s, p) => s + p.v, 0) / w.length;
+// ---- one sample season shared by every section ----------------------------------------
+const sampleP = (async () => {
+  const [st, man] = await Promise.all([getJSON('data/stations/kvk-p2.json'), getJSON('demo/kvk-p2/manifest.json')]);
+  const frames = man.files.map((f) => {
+    const m = f.match(/(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})/);
+    return { f, t: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 864e5 };
   });
-  const canvas = document.querySelector('#field');
-  const hudDate = document.querySelector('#hud-date');
-  const hudG = document.querySelector('#hud-gcc');
-  const hudPhase = document.querySelector('#hud-phase');
-  let peak = 0;
-  curve.forEach((v, i) => { if (v > curve[peak]) peak = i; });
-  let tick = 0;
-  const onFrame = (p, g) => {
-    if (tick++ % 8) return;
-    const i = Math.round(p * (curve.length - 1));
-    hudDate.textContent = fmtDate(season[i].t);
-    hudG.textContent = g.toFixed(3);
-    const lo = Math.min(...curve), hi = Math.max(...curve);
-    const rel = (g - lo) / (hi - lo);
-    hudPhase.textContent = rel < 0.15 ? STAGE_NAMES[0] : i < peak ? (rel > 0.85 ? STAGE_NAMES[2] : STAGE_NAMES[1]) : rel > 0.85 ? STAGE_NAMES[2] : STAGE_NAMES[3];
+  const t0 = Math.floor(frames[0].t), t1 = Math.ceil(frames[frames.length - 1].t);
+  const pts = st.dates.map((d, i) => ({ t: dayNumber(d), v: st.gcc_90[i] })).filter((p) => p.t >= t0 && p.t <= t1 && Number.isFinite(p.v));
+  const res = analyze(pts, { uncertainty: false, models: ['beck', 'gauss', 'gam'] });
+  const fits = res.seasons.map((s) => ({ season: s, fit: s.fits[s.best] }));
+  const fitted = (t) => {
+    for (const { fit } of fits) {
+      if (t >= fit.gridX[0] && t <= fit.gridX[fit.gridX.length - 1]) {
+        const i = fit.gridX.findIndex((g) => g >= t);
+        return fit.gridY[Math.max(0, i)];
+      }
+    }
+    return null;
   };
-  try {
-    const { createFieldScene } = await import('../three/field-scene.js');
-    const scene = createFieldScene(canvas, { curve, onFrame, reduced });
-    new IntersectionObserver(([e]) => (e.isIntersecting ? scene.start() : scene.stop()), { threshold: 0.01 }).observe(hero);
-    document.addEventListener('visibilitychange', () => (document.hidden ? scene.stop() : scene.start()));
-  } catch {
-    canvas.remove();
-    document.querySelector('.hero-still').hidden = false;
-    onFrame((peak / (curve.length - 1)), curve[peak]);
-  }
+  const stageAt = (t) => {
+    for (const { fit } of fits) {
+      const m = fit.metrics;
+      if (m.sos == null || m.eos == null) continue;
+      const lead = 25, tail = 20;
+      if (t < m.sos - lead || t > m.eos + tail) continue;
+      if (t < m.sos) return 0.1 * ((t - (m.sos - lead)) / lead);
+      if (t < m.pos) return 0.1 + 0.35 * ((t - m.sos) / (m.pos - m.sos));
+      if (t < m.eos) return 0.45 + 0.4 * ((t - m.pos) / (m.eos - m.pos));
+      return 0.85 + 0.15 * ((t - m.eos) / tail);
+    }
+    return 0.02;
+  };
+  const stageName = (t) => {
+    for (const { fit } of fits) {
+      const m = fit.metrics;
+      if (m.sos == null || t < m.sos - 10 || t > m.eos + 10) continue;
+      return t < m.sos ? 'sowing' : t < m.pos - 6 ? 'green-up' : t <= m.pos + 6 ? 'peak' : t < m.eos ? 'senescence' : 'harvest';
+    }
+    return 'fallow';
+  };
+  const near = (t) => pts.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a), pts[0]);
+  return { pts, frames, man, res, fits, fitted, stageAt, stageName, near, t0, t1 };
 })();
 
-// ---- the year, frame by frame -------------------------------------------------------
-(async () => {
-  const [st, man] = await Promise.all([kvkP, manifestP]);
-  const frames = man.files.map((f) => {
-    const m = f.match(/(\d{4})_(\d{2})_(\d{2})/);
-    return { f, t: Date.UTC(+m[1], +m[2] - 1, +m[3]) / 864e5 };
-  });
-  const pts = st.dates.map((d, i) => ({ t: dayNumber(d), v: st.gcc_90[i] })).filter((p) => p.t >= frames[0].t && p.t <= frames[frames.length - 1].t);
-  const res = analyze(pts, { uncertainty: false, models: ['beck', 'zhang', 'gauss', 'gam'] });
-  window.__phenoSample = { pts, res, frames };
-  document.dispatchEvent(new Event('sample-ready'));
+const img = (f) => asset(`demo/kvk-p2/${f}`);
 
-  const imgA = document.querySelector('#yr-a');
-  const imgB = document.querySelector('#yr-b');
-  const roi = document.querySelector('#yr-roi');
-  roi.innerHTML = `<polygon points="${man.roi.map(([x, y]) => `${x},${y}`).join(' ')}" fill="rgba(120,230,160,0.14)" stroke="#b8f3cb" stroke-width="0.004" vector-effect="non-scaling-stroke" style="stroke-width:2px"/>`;
-  const url = (i) => asset(`demo/kvk-p2/${frames[i].f}`);
-  imgA.src = url(0);
-  const chart = new TimeChart(document.querySelector('#yr-chart'), { height: 220, yLabel: 'GCC', pad: [18, 12, 28, 46], label: 'Green chromatic coordinate over the year' });
-  const t0 = frames[0].t, t1 = frames[frames.length - 1].t;
-  const fits = res.seasons.map((s) => s.fits[s.best]);
-  const marks = res.seasons.flatMap((s) => {
-    const m = s.fits[s.best].metrics;
-    return [['SOS', m.sos, '#2f8f4e'], ['POS', m.pos, '#121413'], ['EOS', m.eos, '#c0701f']].filter(([, t]) => t != null).map(([label, t, color]) => ({ t, label, color }));
-  });
-  const dateEl = document.querySelector('#yr-date'), gccEl = document.querySelector('#yr-gcc'), stageEl = document.querySelector('#yr-stage');
-  const range = document.querySelector('#yr-range');
-  let loaded = false;
-  const preload = () => { if (loaded) return; loaded = true; frames.forEach((_, i) => { const im = new Image(); im.src = url(i); }); };
+// ---- hero: a faux Studio that runs the chain once a loop ----------------------------------
+const CURSOR = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 2.5v13.2l3.6-3.4 2.4 5.4 2.3-1-2.4-5.3 5-.2z" fill="#0f1211" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
 
+async function heroDemo() {
+  const host = document.querySelector('#demo');
+  const s = await sampleP;
+  const thumbs = Array.from({ length: 12 }, (_, i) => s.frames[Math.round((i / 11) * (s.frames.length - 1))]);
+  const ref = s.frames[118];
+  const roi = s.man.roi;
+  const W = 400, H = 230, pl = 34, pr = 10, pt = 26, pb = 22;
+  const vs = s.pts.map((p) => p.v);
+  const lo = Math.min(...vs) - 0.005, hi = Math.max(...vs) + 0.005;
+  const X = (t) => pl + ((t - s.t0) / (s.t1 - s.t0)) * (W - pl - pr);
+  const Y = (v) => pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb);
+  const curve = s.fits.map(({ fit }) => fit.gridX.map((t, i) => `${i ? 'L' : 'M'}${X(t).toFixed(1)} ${Y(fit.gridY[i]).toFixed(1)}`).join('')).join('');
+  const marks = s.fits.flatMap(({ fit }) => [['SOS', fit.metrics.sos, '#15803d'], ['POS', fit.metrics.pos, '#0f1211'], ['EOS', fit.metrics.eos, '#c2621a']]).filter(([, t]) => t != null);
+  const sos = s.fits[0].fit.metrics.sos;
+  host.innerHTML = `<div class="fx" aria-hidden="true">
+    <div class="fx-bar">${LOGO}<b>Rice and wheat, KVK Dhanauri</b><span class="grow"></span><span class="fx-bar-line" style="width:40px"></span></div>
+    <div class="fx-steps">${['Load', 'Clean', 'Area', 'Extract', 'Fit', 'Phenology'].map((n, i) => `${i ? '<b></b>' : ''}<span data-s="${i}"><i>${i + 1}</i>${n}</span>`).join('')}</div>
+    <div class="fx-body">
+      <div class="fx-side"><p class="ttl" id="fx-ttl">Load</p><div class="fx-stat"><span id="fx-lbl">Images</span><b id="fx-num">0</b></div>
+        <span class="fx-bar-line" style="width:82%"></span><span class="fx-bar-line" style="width:64%"></span><span class="fx-bar-line" style="width:72%"></span>
+        <div class="fx-btn" id="fx-btn">Continue</div></div>
+      <div class="fx-main">
+        <div class="fx-scene" data-scene="load"><div class="fx-thumbs">${thumbs.map((f) => `<img src="${img(f.f)}" alt="" loading="lazy" decoding="async">`).join('')}</div></div>
+        <div class="fx-scene" data-scene="area"><div class="fx-frame"><img src="${img(ref.f)}" alt="" decoding="async"><svg viewBox="0 0 1 1" preserveAspectRatio="none"><polygon id="fx-poly" points="" fill="rgba(34,197,94,0.18)" stroke="#4ade80" stroke-width="0.008" vector-effect="non-scaling-stroke" style="stroke-width:2.5px"/></svg></div></div>
+        <div class="fx-scene" data-scene="fit"><svg class="fx-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+          ${[0, 0.5, 1].map((k) => `<line x1="${pl}" x2="${W - pr}" y1="${pt + k * (H - pt - pb)}" y2="${pt + k * (H - pt - pb)}" stroke="rgb(15 18 17 / 0.08)"/>`).join('')}
+          <text x="${pl - 6}" y="${pt + 4}" text-anchor="end" font-size="9" font-family="Geist Mono Variable, monospace" fill="#69716d">${hi.toFixed(2)}</text>
+          <text x="${pl - 6}" y="${H - pb + 3}" text-anchor="end" font-size="9" font-family="Geist Mono Variable, monospace" fill="#69716d">${lo.toFixed(2)}</text>
+          <g id="fx-dots">${s.pts.map((p) => `<circle cx="${X(p.t).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="1.8" fill="#7f9a88" opacity="0"/>`).join('')}</g>
+          <path id="fx-curve" d="${curve}" fill="none" stroke="#0f6b3a" stroke-width="2.4" stroke-linecap="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/>
+          <g id="fx-marks">${marks.map(([l, t, c]) => `<g opacity="0" style="transition:opacity 300ms"><line x1="${X(t)}" x2="${X(t)}" y1="${pt}" y2="${H - pb}" stroke="${c}" stroke-dasharray="3 3"/><rect x="${X(t) - 15}" y="${pt - 16}" width="30" height="14" rx="4" fill="${c}"/><text x="${X(t)}" y="${pt - 6}" text-anchor="middle" font-size="9" font-weight="600" font-family="Geist Mono Variable, monospace" fill="#fff">${l}</text></g>`).join('')}</g>
+          ${MONTHS.map((m, i) => { const t = Date.UTC(2025, 5 + i, 1) / 864e5; return t <= s.t1 ? `<text x="${X(t)}" y="${H - 6}" text-anchor="middle" font-size="9" font-family="Geist Mono Variable, monospace" fill="#69716d">${MONTHS[(5 + i) % 12]}</text>` : ''; }).join('')}
+        </svg><div class="fx-chip" id="fx-chip" style="right:16px;bottom:44px">SOS ${fmtDay(sos).replace(/ \d{4}$/, '')}, ±2 days</div></div>
+        <div class="fx-busy" id="fx-busy"><div><canvas id="fx-orb"></canvas>Fitting 7 models to 2 seasons</div></div>
+      </div>
+    </div>
+    <div class="fx-cursor" id="fx-cursor">${CURSOR}</div>
+  </div>`;
+  const fx = host.querySelector('.fx');
+  const $ = (q) => fx.querySelector(q);
+  mountOrb($('#fx-orb'), { size: 28 });
+  const cursor = $('#fx-cursor');
+  const scene = (name) => fx.querySelectorAll('.fx-scene').forEach((el) => el.classList.toggle('on', el.dataset.scene === name));
+  const step = (i) => fx.querySelectorAll('.fx-steps span').forEach((el) => { const k = +el.dataset.s; el.classList.toggle('on', k === i); el.classList.toggle('done', k < i); });
+  const side = (ttl, lbl, num, btn = 'Continue') => { $('#fx-ttl').textContent = ttl; $('#fx-lbl').textContent = lbl; $('#fx-num').textContent = num; $('#fx-btn').textContent = btn; };
+  const at = (el, fx0 = 0.5, fy0 = 0.5) => { const a = fx.getBoundingClientRect(), r = el.getBoundingClientRect(); return [r.left - a.left + r.width * fx0, r.top - a.top + r.height * fy0]; };
+  const move = async (x, y, ms = 900) => { cursor.style.transition = `transform ${ms}ms var(--ease)`; cursor.style.transform = `translate(${x - 3}px, ${y - 3}px)`; await sleep(ms); };
+  const click = async () => { cursor.classList.add('press'); await sleep(140); cursor.classList.remove('press'); };
+  const press = async () => { const [x, y] = at($('#fx-btn')); await move(x, y, 800); $('#fx-btn').classList.add('press'); await click(); $('#fx-btn').classList.remove('press'); };
+  const count = async (el, to, ms) => { const t0 = performance.now(); while (true) { const k = Math.min(1, (performance.now() - t0) / ms); el.textContent = Math.round(to * (1 - (1 - k) ** 3)).toLocaleString('en'); if (k >= 1) break; await sleep(30); } };
+
+  let visible = false;
+  watchVisible(host, (v) => { visible = v; });
+  const gate = async () => { while (!visible || document.hidden) await sleep(250); };
+
+  const final = () => {
+    step(5); scene('fit'); side('Phenology', 'Start of season', fmtDay(sos).replace(/ \d{4}$/, ''), 'Download results');
+    fx.querySelectorAll('#fx-dots circle').forEach((c) => c.setAttribute('opacity', '0.85'));
+    $('#fx-curve').setAttribute('stroke-dashoffset', '0');
+    fx.querySelectorAll('#fx-marks g').forEach((g) => g.setAttribute('opacity', '1'));
+    $('#fx-chip').classList.add('on');
+    cursor.style.opacity = '0';
+  };
+  if (reduced) { final(); return; }
+  cursor.style.transform = 'translate(80%, 80%)';
+  const poly = roi.map(([x, y]) => [x, y]);
+  for (;;) {
+    await gate();
+    // load
+    step(0); scene('load'); side('Load', 'Images', '0');
+    fx.querySelectorAll('.fx-thumbs img').forEach((im) => im.classList.remove('in'));
+    $('#fx-poly').setAttribute('points', '');
+    fx.querySelectorAll('#fx-dots circle').forEach((c) => c.setAttribute('opacity', '0'));
+    $('#fx-curve').style.transition = 'none'; $('#fx-curve').setAttribute('stroke-dashoffset', '1');
+    fx.querySelectorAll('#fx-marks g').forEach((g) => g.setAttribute('opacity', '0'));
+    $('#fx-chip').classList.remove('on');
+    await sleep(300);
+    const ims = [...fx.querySelectorAll('.fx-thumbs img')];
+    count($('#fx-num'), 174, 1300);
+    for (const im of ims) { im.classList.add('in'); await sleep(90); }
+    await sleep(500);
+    await press();
+    step(1); side('Clean', 'Kept', '157');
+    await sleep(900);
+    await press();
+    // area
+    step(2); scene('area'); side('Area', 'Corners', '0');
+    await sleep(500);
+    const frame = $('.fx-frame');
+    const pts = [];
+    for (const [x, y] of poly) {
+      const r = frame.getBoundingClientRect(), a = fx.getBoundingClientRect();
+      await move(r.left - a.left + x * r.width, r.top - a.top + y * r.height, 650);
+      await click();
+      pts.push(`${x},${y}`);
+      $('#fx-poly').setAttribute('points', pts.join(' '));
+      $('#fx-num').textContent = pts.length;
+    }
+    await sleep(600);
+    await press();
+    // extract and fit
+    step(3); scene('fit'); side('Extract', 'Days', '0');
+    const dots = [...fx.querySelectorAll('#fx-dots circle')];
+    count($('#fx-num'), dots.length, 1200);
+    for (let i = 0; i < dots.length; i += 6) { dots.slice(i, i + 6).forEach((c) => c.setAttribute('opacity', '0.85')); await sleep(30); }
+    await sleep(400);
+    await press();
+    step(4); side('Fit', 'Models', '7');
+    $('#fx-busy').classList.add('on');
+    await sleep(1500);
+    $('#fx-busy').classList.remove('on');
+    $('#fx-curve').style.transition = 'stroke-dashoffset 1400ms var(--ease)';
+    $('#fx-curve').setAttribute('stroke-dashoffset', '0');
+    await sleep(1300);
+    for (const g of fx.querySelectorAll('#fx-marks g')) { g.setAttribute('opacity', '1'); await sleep(140); }
+    step(5); side('Phenology', 'Start of season', fmtDay(sos).replace(/ \d{4}$/, ''), 'Download results');
+    $('#fx-chip').classList.add('on');
+    await move(...at($('#fx-chip'), 0.3, 0.5), 900);
+    await sleep(3200);
+  }
+}
+
+// ---- tagline, word by word ----------------------------------------------------------------------------
+function reveal() {
+  const el = document.querySelector('#reveal-text');
+  el.innerHTML = el.textContent.split(' ').map((w) => `<span class="w">${esc(w)}</span>`).join(' ');
+  if (reduced) { el.querySelectorAll('.w').forEach((w) => w.classList.add('lit')); return; }
+  const words = [...el.querySelectorAll('.w')];
+  let raf = 0;
+  const update = () => {
+    raf = 0;
+    const line = innerHeight * 0.72;
+    for (const w of words) w.classList.toggle('lit', w.getBoundingClientRect().top < line);
+  };
+  let on = false;
+  watchVisible(el, (v) => { on = v; if (v) update(); }, '100px');
+  addEventListener('scroll', () => { if (on && !raf) raf = requestAnimationFrame(update); }, { passive: true });
+}
+
+// ---- isometric mechanism: frames, the area cut through them, values onto a curve -----------------------------
+async function mechanism() {
+  const fig = document.querySelector('#mech');
+  await whenVisible(fig, '400px');
+  const s = await sampleP;
+  const N = 8;
+  const picks = Array.from({ length: N }, (_, i) => s.frames[Math.round(((i + 0.5) / N) * (s.frames.length - 1))]);
+  const c = Math.cos(Math.PI / 6), sn = 0.5;
+  const W = 150, H = 112, gap = 44, wallY = W + 70, zScale = 900;
+  const iso = (x, y, z) => [(x - y) * c, (x + y) * sn - z];
+  const P = (x, y, z) => iso(x, y, z).map((v) => v.toFixed(1)).join(',');
+  const vals = picks.map((f) => s.near(f.t).v);
+  const vmin = Math.min(...s.pts.map((p) => p.v)) - 0.01;
+  const zOf = (v) => (v - vmin) * zScale;
+  const xOf = (t) => ((t - s.t0) / (s.t1 - s.t0)) * gap * (N - 1) + gap * 0.5;
+  const roi = s.man.roi;
+  const roiPts = (x) => roi.map(([u, v]) => [x, W - u * W, H - v * H]);
+  const cent = (x) => { const r = roiPts(x); return [x, r.reduce((a, p) => a + p[1], 0) / r.length, r.reduce((a, p) => a + p[2], 0) / r.length]; };
+  // viewBox from the extents
+  const corners = [iso(0, W, 0), iso(gap * N + 60, 0, H + 20), iso(gap * N + 60, wallY + 10, 0), iso(0, 0, H + 10), iso(0, wallY, 0), iso(gap * N + 40, wallY, zOf(Math.max(...vals)) + 30)];
+  const xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]);
+  const vb = [Math.min(...xs) - 16, Math.min(...ys) - 24, Math.max(...xs) - Math.min(...xs) + 32, Math.max(...ys) - Math.min(...ys) + 48];
+  const curvePts = s.pts.filter((_, i) => i % 2 === 0).map((p) => P(xOf(p.t), wallY, zOf(p.v))).join(' ');
+  const fitPath = s.fits.map(({ fit }) => fit.gridX.filter((_, i) => i % 2 === 0).map((t, i) => `${i ? 'L' : 'M'}${P(xOf(t), wallY, zOf(fit.gridY[fit.gridX.indexOf(t)]))}`).join('')).join('');
+  const planes = picks.map((f, i) => {
+    const x = gap * (i + 0.5);
+    const m = `matrix(${c} ${-sn} 0 1 ${(c * (x - W)).toFixed(2)} ${(sn * (x + W) - H).toFixed(2)})`;
+    const edge = [[x, 0, 0], [x, W, 0], [x, W, H], [x, 0, H]].map((p) => P(...p)).join(' ');
+    return `<g class="iso-plane" data-i="${i}">
+      <image href="${img(f.f)}" width="${W}" height="${H}" preserveAspectRatio="none" transform="${m}"/>
+      <polygon points="${edge}" fill="none" class="iso-hair"/>
+      <polygon class="iso-roi" points="${roiPts(x).map((p) => P(...p)).join(' ')}"/></g>`;
+  }).join('');
+  // the cut: hairlines through matching ROI corners of the first and last frame
+  const first = roiPts(gap * 0.5), last = roiPts(gap * (N - 0.5));
+  const prism = first.map((p, k) => `<line class="iso-hair green" x1="${iso(...p)[0]}" y1="${iso(...p)[1]}" x2="${iso(...last[k])[0]}" y2="${iso(...last[k])[1]}"/>`).join('');
+  const drops = picks.map((f, i) => {
+    const x = gap * (i + 0.5);
+    const [cx, cy, cz] = cent(x);
+    const a = iso(cx, cy, cz), b = iso(xOf(f.t), wallY, zOf(vals[i]));
+    return `<g class="iso-drop-g" data-i="${i}"><line class="iso-drop" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/><circle class="iso-dot" cx="${b[0]}" cy="${b[1]}" r="3.5" fill="#16a34a"/></g>`;
+  }).join('');
+  const wallEdge = [[0, wallY, 0], [gap * N, wallY, 0], [gap * N, wallY, zOf(Math.max(...vals)) + 20], [0, wallY, zOf(Math.max(...vals)) + 20]].map((p) => P(...p)).join(' ');
+  const axis = [[0, 0, 0], [gap * N + 30, 0, 0]].map((p) => iso(...p));
+  fig.innerHTML = `<svg viewBox="${vb.join(' ')}" role="img" aria-label="Eight daily frames in isometric view with the crop area cut through all of them; each frame drops one value onto the season curve">
+    <polygon points="${wallEdge}" fill="rgb(15 18 17 / 0.025)" class="iso-hair faint"/>
+    <polyline points="${curvePts}" fill="none" class="iso-hair faint"/>
+    <path d="${fitPath}" fill="none" stroke="#0f6b3a" stroke-width="1.6"/>
+    <line x1="${axis[0][0]}" y1="${axis[0][1]}" x2="${axis[1][0]}" y2="${axis[1][1]}" class="iso-hair faint"/>
+    <text class="iso-label" x="${axis[1][0] + 6}" y="${axis[1][1] + 4}">time</text>
+    ${planes}${prism}${drops}
+    <text class="iso-label" x="${iso(0, wallY, 0)[0]}" y="${iso(0, wallY, 0)[1] + 16}">daily GCC and the fitted curve</text>
+  </svg>`;
+  const svg = fig.querySelector('svg');
+  const date = document.querySelector('#mr-date'), gcc = document.querySelector('#mr-gcc'), stg = document.querySelector('#mr-stage');
+  let active = -1;
+  const set = (i) => {
+    if (i === active) return;
+    active = i;
+    svg.querySelectorAll('.iso-plane').forEach((g) => { const k = +g.dataset.i; g.classList.toggle('on', k === i); g.style.opacity = k > i ? '0.18' : '1'; });
+    svg.querySelectorAll('.iso-drop-g').forEach((g) => { const k = +g.dataset.i; g.style.opacity = k <= i ? '1' : '0'; g.querySelector('circle').setAttribute('r', k === i ? '6' : '3.5'); });
+    date.textContent = fmtDay(picks[i].t);
+    gcc.textContent = vals[i].toFixed(3);
+    stg.textContent = s.stageName(picks[i].t);
+  };
+  set(0);
+  let hold = 0;
+  const pick = (e) => {
+    const r = svg.getBoundingClientRect();
+    const k = Math.max(0, Math.min(N - 1, Math.floor(((e.clientX - r.left) / r.width) * N)));
+    set(k);
+    hold = performance.now() + 5000;
+  };
+  fig.addEventListener('pointermove', pick);
+  fig.addEventListener('pointerdown', pick);
+  if (reduced) { set(N - 1); return; }
+  let vis = false;
+  watchVisible(fig, (v) => { vis = v; });
+  setInterval(() => { if (vis && performance.now() > hold && !document.hidden) set((active + 1) % N); }, 1300);
+}
+
+// ---- one year in 3D, driven by the measured curve -------------------------------------------------------
+async function year() {
+  const section = document.querySelector('#year');
+  await whenVisible(section, '300px');
+  const s = await sampleP;
+  const span = s.t1 - s.t0;
+  const tAt = (p) => s.t0 + p * span;
+  const imgA = document.querySelector('#yr-a'), imgB = document.querySelector('#yr-b');
+  document.querySelector('#yr-roi').innerHTML = `<polygon points="${s.man.roi.map(([x, y]) => `${x},${y}`).join(' ')}" fill="rgba(34,197,94,0.16)" stroke="#4ade80" vector-effect="non-scaling-stroke" style="stroke-width:2px"/>`;
+  // the scrub track: daily values, fitted curve, months
+  const curveSvg = document.querySelector('#yr-curve');
+  const vs = s.pts.map((p) => p.v);
+  const lo = Math.min(...vs), hi = Math.max(...vs);
+  curveSvg.setAttribute('viewBox', '0 0 1000 100');
+  const cx = (t) => ((t - s.t0) / span) * 1000, cy = (v) => 96 - ((v - lo) / (hi - lo)) * 92;
+  curveSvg.innerHTML = `${s.pts.map((p) => `<circle cx="${cx(p.t).toFixed(1)}" cy="${cy(p.v).toFixed(1)}" r="1.6" fill="#a8bcae" vector-effect="non-scaling-stroke"/>`).join('')}
+    ${s.fits.map(({ fit }) => `<path d="${fit.gridX.map((t, i) => `${i ? 'L' : 'M'}${cx(t).toFixed(1)} ${cy(fit.gridY[i]).toFixed(1)}`).join('')}" fill="none" stroke="#0f6b3a" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join('')}`;
+  const months = [];
+  for (let k = 0; k < 13; k++) { const d = new Date(s.t0 * 864e5); const t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + k, 1) / 864e5; if (t >= s.t0 && t <= s.t1) months.push(MONTHS[new Date(t * 864e5).getUTCMonth()]); }
+  document.querySelector('#yr-months').innerHTML = months.map((m) => `<span>${m}</span>`).join('');
+
+  const scrub = document.querySelector('#yr-scrub');
+  const hair = document.querySelector('#yr-hair');
+  const dateEl = document.querySelector('#yr-date'), gccEl = document.querySelector('#yr-gcc'), stageEl = document.querySelector('#yr-stage'), cap = document.querySelector('#yr-cap');
   let lastI = -1;
-  function show(p) {
-    const f = p * (frames.length - 1);
-    const i = Math.floor(f);
+  let progress = 0.18;
+  const show = (p) => {
+    progress = p;
+    const t = tAt(p);
+    const f = s.frames.findIndex((x) => x.t >= t);
+    const i = Math.max(0, (f < 0 ? s.frames.length : f) - 1);
     if (i !== lastI) {
-      imgA.src = url(i);
-      imgB.src = url(Math.min(frames.length - 1, i + 1));
+      imgA.src = img(s.frames[i].f);
+      imgB.src = img(s.frames[Math.min(s.frames.length - 1, i + 1)].f);
       lastI = i;
     }
-    imgB.style.opacity = String(f - i);
-    const t = t0 + p * (t1 - t0);
-    const shown = pts.filter((q) => q.t <= t);
-    const cur = shown[shown.length - 1] || pts[0];
-    dateEl.textContent = fmtDate(t).replace(/ \d{4}$/, '');
-    gccEl.textContent = cur.v.toFixed(3);
-    const season = res.seasons.find((s) => t >= s.t0 && t <= s.t1);
-    if (season) {
-      const m = season.fits[season.best].metrics;
-      stageEl.textContent = t < (m.sos ?? Infinity) ? 'dormant' : t < m.pos - 6 ? 'green-up' : t <= m.pos + 6 ? 'peak' : t < (m.eos ?? Infinity) ? 'senescence' : 'dormant';
-    } else stageEl.textContent = 'dormant';
-    range.value = String(Math.round(p * 1000));
-    chart.update({
-      xDomain: [t0, t1], yDomain: [0.32, 0.5],
-      series: [
-        { id: 'all', label: 'GCC', kind: 'dots', r: 1.8, color: '#c9d3cc', points: pts, tooltip: false },
-        { id: 'seen', label: 'GCC', kind: 'dots', r: 2.4, color: '#116b3d', points: shown, primary: true },
-        ...fits.map((fi, k) => ({ id: `f${k}`, label: MODELS.find((mm) => mm.id === fi.id).name, kind: 'line', width: 2.2, color: '#121413', points: fi.gridX.map((x, j) => ({ t: x, v: fi.gridY[j] })).filter((q) => q.t <= t) })),
-      ],
-      markers: marks.filter((mk) => mk.t <= t),
-    });
-  }
-  show(0);
-  range.addEventListener('input', () => { preload(); show(+range.value / 1000); });
+    const a = s.frames[i].t, b = s.frames[Math.min(s.frames.length - 1, i + 1)].t;
+    imgB.style.opacity = b > a ? String(Math.max(0, Math.min(1, (t - a) / (b - a)))) : '0';
+    const w = scrub.clientWidth - 24;
+    hair.style.transform = `translateX(${(p * w).toFixed(1)}px)`;
+    scrub.setAttribute('aria-valuenow', String(Math.round(p * 1000)));
+    scrub.setAttribute('aria-valuetext', fmtDay(t));
+    dateEl.textContent = fmtDay(t).replace(/ \d{4}$/, '');
+    const v = s.fitted(t) ?? s.near(t).v;
+    gccEl.textContent = v.toFixed(3);
+    stageEl.textContent = s.stageName(t);
+    cap.textContent = s.frames[i].f.replace(/\.webp$/, '');
+  };
+  show(progress);
 
-  if (!reduced) {
-    ScrollTrigger.create({
-      trigger: '#year',
-      start: 'top top',
-      end: '+=220%',
-      pin: '.moment-pin',
-      scrub: 0.4,
-      onEnter: preload,
-      onUpdate: (self) => show(self.progress),
+  let field = null;
+  const canvas = document.querySelector('#field');
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) throw new Error('no webgl2');
+    const { createFieldScene } = await import('../three/field-scene.js');
+    const curve = Array.from({ length: 365 }, (_, k) => s.fitted(tAt(k / 364)) ?? s.near(tAt(k / 364)).v);
+    let first = true;
+    field = createFieldScene(canvas, {
+      curve, reduced, start: progress,
+      stageAt: (p) => s.stageAt(tAt(p)),
+      onFrame: (p) => { if (first) { first = false; document.querySelector('#field-poster').classList.add('gone'); } if (!dragging) show(p); },
     });
-  } else {
-    new IntersectionObserver(([e]) => e.isIntersecting && preload()).observe(document.querySelector('#year'));
+    watchVisible(section, (v) => (v && !document.hidden ? field.start() : field.stop()));
+    document.addEventListener('visibilitychange', () => (document.hidden ? field.stop() : field.start()));
+  } catch {
+    canvas.remove();
+    // without WebGL the photo stays and the frames still play
+    if (!reduced) {
+      let vis = false;
+      watchVisible(section, (v) => { vis = v; });
+      let last = performance.now();
+      const tick = (now) => { if (vis && !dragging) show((progress + (now - last) / 26000) % 1); last = now; requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    }
   }
-})();
 
-// ---- chain previews ---------------------------------------------------------------
-const body = document.querySelector('#chain-body');
-const demo = (f) => asset(`demo/kvk-p2/${f}`);
-const PREVIEWS = [
-  async () => {
-    const [man, ar] = await Promise.all([manifestP, getJSON('data/archive/index.json')]);
-    const cams = ar.cameras.filter((c) => c.station === 'kvk');
-    const n = (c, t) => (c.counts[t] ? c.counts[t].toLocaleString('en') : '—');
-    return `<table class="mini-tbl"><thead><tr><th>Camera</th><th>Pattern</th><th class="num">RGB</th><th class="num">IR</th><th class="num">NDVI</th><th class="num">Color</th></tr></thead>
-      <tbody>${cams.map((c) => `<tr><td><b>Photo${c.id.endsWith('2') ? 2 : 1}</b></td><td>NAME_YYYY_MM_DD_HH_MM_SS</td><td class="num">${n(c, 'RGB')}</td><td class="num">${n(c, 'IR')}</td><td class="num">${n(c, 'NDVI')}</td><td class="num">${n(c, 'Color')}</td></tr>`).join('')}</tbody></table>
-      <div class="mini-thumbs">${[10, 50, 95, 140].map((i) => `<figure><img src="${demo(man.files[i])}" alt="" loading="lazy"></figure>`).join('')}</div>
-      <p class="small muted mono">Photo2_2026_02_10_12_15_51_ir.jpg → Photo2 · IR · 10 Feb 2026 12:15</p>`;
-  },
-  async () => {
-    const man = await manifestP;
-    const by = (d) => man.files.find((f) => f.includes(d));
-    const picks = [['2025_12_20', 'blurred'], ['2026_01_10', ''], ['2026_01_02', 'blurred'], ['2026_02_16', '']];
-    return `<div class="mini-thumbs">${picks.map(([d, tag]) => `<figure class="${tag ? 'out' : ''}"><img src="${demo(by(d))}" alt="" loading="lazy">${tag ? `<span class="tag ${tag}">${tag}</span>` : ''}</figure>`).join('')}</div>
-      <table class="mini-tbl"><tbody><tr><td>Kept</td><td class="num">159</td></tr><tr><td>Blurred (winter fog)</td><td class="num">8</td></tr><tr><td>Outside 10:00–14:00</td><td class="num">7</td></tr></tbody></table>`;
-  },
-  async () => {
-    const man = await manifestP;
-    const poly = (p, c, dash) => `<polygon points="${p.map(([x, y]) => `${x * 100},${y * 75}`).join(' ')}" fill="${c}22" stroke="${c}" stroke-width="0.5" ${dash ? 'stroke-dasharray="1.2 1"' : ''}/>`;
-    return `<div class="mini-aoi"><img src="${demo(man.files[118])}" alt="Reference frame with the crop area and the reference panel outlined"><svg viewBox="0 0 100 75" preserveAspectRatio="none">${poly(man.roi, '#35d07f')}${poly(man.panel, '#ffffff', true)}</svg></div>
-      <p class="small muted">Green: crop area. Dashed: white panel.</p>`;
-  },
-  async () => {
-    const st = await kvkP;
-    setTimeout(() => {
-      const host = body.querySelector('#mini-ex');
-      if (!host) return;
-      const pts = st.dates.map((d, i) => ({ t: dayNumber(d), v: st.gcc_90[i] }));
-      new TimeChart(host, { height: 250, yLabel: 'GCC, daily 90th percentile' }).update({ series: [{ id: 'g', label: 'GCC', kind: 'dots', r: 2.2, color: '#116b3d', points: pts, primary: true }] });
-    });
-    return `<div id="mini-ex"></div><table class="mini-tbl"><thead><tr><th>Sheet</th><th>Contents</th></tr></thead><tbody><tr><td>Per image</td><td>R, G, B, panel, GCC, RCC, BCC, ExG, GRVI, NDVI</td></tr><tr><td>Daily</td><td>mean, sd, 50th, 75th, 90th percentile</td></tr></tbody></table>`;
-  },
-  async () => {
-    const s = await sample();
-    setTimeout(() => {
-      const host = body.querySelector('#mini-fit');
-      if (!host) return;
-      const series = [{ id: 'o', label: 'GCC', kind: 'dots', r: 2, color: '#8aa595', points: s.pts }];
-      s.res.seasons.forEach((se, k) => Object.values(se.fits).forEach((f) => series.push({ id: `${k}${f.id}`, label: MODELS.find((m) => m.id === f.id).name, kind: 'line', width: f.id === se.best ? 2.4 : 1.2, dash: f.id === se.best ? null : '4 3', color: f.id === se.best ? '#116b3d' : '#9aa39d', points: f.gridX.map((x, j) => ({ t: x, v: f.gridY[j] })) })));
-      new TimeChart(host, { height: 260, yLabel: 'GCC' }).update({ series });
-    });
-    const se = s.res.seasons[1] || s.res.seasons[0];
-    const rows = Object.values(se.fits).sort((a, b) => a.aicc - b.aicc);
-    return `<div id="mini-fit"></div><table class="mini-tbl"><thead><tr><th>Model, ${esc(se.label)}</th><th class="num">R²</th><th class="num">ΔAICc</th></tr></thead><tbody>${rows.map((f) => `<tr><td>${MODELS.find((m) => m.id === f.id).name}</td><td class="num">${f.r2.toFixed(3)}</td><td class="num">${(f.aicc - rows[0].aicc).toFixed(1)}</td></tr>`).join('')}</tbody></table>`;
-  },
-  async () => {
-    const s = await sample();
-    return `<table class="mini-tbl"><thead><tr><th>Phenophase</th>${s.res.seasons.map((se) => `<th>${esc(se.label.split(' · ')[0])}</th>`).join('')}</tr></thead><tbody>
-      ${[['Start of season', 'sos'], ['Peak', 'pos'], ['End of season', 'eos']].map(([l, k]) => `<tr><td>${l}</td>${s.res.seasons.map((se) => `<td>${fmtDate(se.fits[se.best].metrics[k])}</td>`).join('')}</tr>`).join('')}
-      <tr><td>Length of season</td>${s.res.seasons.map((se) => `<td class="num">${Math.round(se.fits[se.best].metrics.los)} d</td>`).join('')}</tr>
-      <tr><td>Peak GCC</td>${s.res.seasons.map((se) => `<td class="num">${se.fits[se.best].metrics.peak.toFixed(3)}</td>`).join('')}</tr></tbody></table>
-      <p class="small muted">The Studio also gives green-up, maturity, senescence, dormancy, 10–90% dates and uncertainty.</p>`;
-  },
-];
-function sample() {
-  return window.__phenoSample ? Promise.resolve(window.__phenoSample) : new Promise((r) => document.addEventListener('sample-ready', () => r(window.__phenoSample), { once: true }));
+  // drag with a velocity spring and rubber band at both ends
+  let dragging = false;
+  let vel = 0, lastX = 0, lastT = 0;
+  const toP = (clientX) => { const r = scrub.getBoundingClientRect(); return (clientX - r.left - 12) / (r.width - 24); };
+  const band = (p) => (p < 0 ? p * 0.3 : p > 1 ? 1 + (p - 1) * 0.3 : p);
+  const apply = (p) => { const q = band(p); show(Math.max(0, Math.min(1, q))); hair.style.transform = `translateX(${(q * (scrub.clientWidth - 24)).toFixed(1)}px)`; field?.setProgress(Math.max(0, Math.min(1, q)), 6000); };
+  scrub.addEventListener('pointerdown', (e) => {
+    dragging = true; scrub.classList.add('drag'); scrub.setPointerCapture(e.pointerId);
+    lastX = e.clientX; lastT = performance.now(); vel = 0;
+    apply(toP(e.clientX));
+  });
+  scrub.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const now = performance.now();
+    vel = 0.8 * vel + 0.2 * ((e.clientX - lastX) / Math.max(1, now - lastT));
+    lastX = e.clientX; lastT = now;
+    apply(toP(e.clientX));
+  });
+  const release = (e) => {
+    if (!dragging) return;
+    scrub.classList.remove('drag');
+    let p = toP(e.clientX);
+    let v = (vel / (scrub.clientWidth - 24)) * 16;
+    const step = () => {
+      // spring towards the nearest bound when outside, coast with friction inside
+      if (p < 0 || p > 1) { const target = p < 0 ? 0 : 1; v = (v + (target - p) * 0.18) * 0.72; } else v *= 0.9;
+      p += v;
+      apply(p);
+      if (Math.abs(v) > 0.0004 || p < -0.001 || p > 1.001) requestAnimationFrame(step);
+      else { apply(Math.max(0, Math.min(1, p))); dragging = false; }
+    };
+    requestAnimationFrame(step);
+  };
+  scrub.addEventListener('pointerup', release);
+  scrub.addEventListener('pointercancel', release);
+  scrub.addEventListener('keydown', (e) => {
+    const d = { ArrowLeft: -1 / 365, ArrowRight: 1 / 365, PageDown: -30 / 365, PageUp: 30 / 365 }[e.key];
+    if (d == null) return;
+    e.preventDefault();
+    const p = Math.max(0, Math.min(1, progress + d * (e.shiftKey ? 7 : 1)));
+    show(p); field?.setProgress(p, 8000);
+  });
 }
-async function selectStep(i) {
-  document.querySelectorAll('.chain-steps button').forEach((b) => b.setAttribute('aria-selected', String(+b.dataset.step === i)));
-  body.classList.remove('swap');
-  body.innerHTML = await PREVIEWS[i]();
-  void body.offsetWidth;
-  body.classList.add('swap');
+
+// ---- paper collage ------------------------------------------------------------------------------------------
+async function collage() {
+  const host = document.querySelector('#collage');
+  await whenVisible(host, '400px');
+  const s = await sampleP;
+  const cells = [];
+  const colors = ['#16a34a', '#f59e0b', '#38bdf8', '#e879f9', '#f43f5e'];
+  for (let i = 0; i < 26; i++) {
+    const x = 18 + (i % 7) * 34 + ((i * 37) % 11), y = 20 + Math.floor(i / 7) * 26 + ((i * 53) % 9);
+    cells.push(`<ellipse cx="${x}" cy="${y}" rx="${14 + (i % 3) * 3}" ry="${11 + (i % 4) * 2}" fill="${colors[Math.floor((x / 260) * 5) % 5]}" opacity="0.82"/>`);
+  }
+  const fit = s.fits[1]?.fit || s.fits[0].fit;
+  const xs = fit.gridX, ys = fit.gridY;
+  const lo = Math.min(...ys), hi = Math.max(...ys);
+  const X = (t) => 10 + ((t - xs[0]) / (xs[xs.length - 1] - xs[0])) * 240, Y = (v) => 96 - ((v - lo) / (hi - lo)) * 80;
+  const path = xs.map((t, i) => `${i ? 'L' : 'M'}${X(t).toFixed(1)} ${Y(ys[i]).toFixed(1)}`).join('');
+  const m = fit.metrics;
+  const tangent = (t, dir) => { const i = xs.findIndex((g) => g >= t); const k = (ys[Math.min(xs.length - 1, i + 3)] - ys[Math.max(0, i - 3)]) / (xs[Math.min(xs.length - 1, i + 3)] - xs[Math.max(0, i - 3)]); const x0 = X(t), y0 = Y(ys[i]); const dx = 28 * dir; return `<line x1="${x0 - dx}" y1="${y0 + (k * dx * (xs[xs.length - 1] - xs[0])) / 240 * 80 / (hi - lo)}" x2="${x0 + dx}" y2="${y0 - (k * dx * (xs[xs.length - 1] - xs[0])) / 240 * 80 / (hi - lo)}" stroke="#0f1211" stroke-width="1" stroke-dasharray="3 2"/>`; };
+  host.innerHTML = `
+    <article class="paper p1"><p class="jr">Ecological Informatics 88, 103134 (2025)</p>
+      <h3><a href="https://doi.org/10.1016/j.ecoinf.2025.103134" rel="noopener">PhenoAI: a deep learning Python framework to process close-range time-lapse PhenoCam data</a></h3>
+      <p class="au">Kumar, Khare and Rossi</p>
+      <svg viewBox="0 0 260 120" role="img" aria-label="Vegetation mask split into five k-means regions"><rect width="260" height="120" rx="4" fill="#eef1ee"/>${cells.join('')}<text x="250" y="114" text-anchor="end" font-size="10" font-family="Geist Mono Variable, monospace" fill="#0f1211">k = 5</text></svg>
+      <p class="note-line">Mask, then k-means regions inside it. Five quality filters. Double logistic with SOS and EOS at a share of the amplitude.</p></article>
+    <span class="tape t1" aria-hidden="true"></span>
+    <article class="paper p2"><p class="jr">Ecological Informatics 96, 103821 (2026)</p>
+      <h3><a href="https://doi.org/10.1016/j.ecoinf.2026.103821" rel="noopener">Evaluation of PlanetScope and Sentinel-2 derived wheat crop phenology using infrared-enabled PhenoCam and field observations</a></h3>
+      <p class="au">Kumar and co-authors</p>
+      <svg viewBox="0 0 260 110" role="img" aria-label="Double logistic curve with tangents at start and end of season"><rect width="260" height="110" rx="4" fill="#eef1ee"/><path d="${path}" fill="none" stroke="#0f6b3a" stroke-width="2"/>${m.sos ? tangent(m.sos, 1) : ''}${m.eos ? tangent(m.eos, 1) : ''}
+        ${m.sos ? `<circle cx="${X(m.sos)}" cy="${Y(ys[xs.findIndex((g) => g >= m.sos)])}" r="3.5" fill="#15803d"/><text x="${X(m.sos) - 6}" y="104" font-size="9" font-family="Geist Mono Variable, monospace" fill="#15803d">SOS</text>` : ''}
+        ${m.eos ? `<circle cx="${X(m.eos)}" cy="${Y(ys[xs.findIndex((g) => g >= m.eos)])}" r="3.5" fill="#c2621a"/><text x="${X(m.eos) - 6}" y="104" font-size="9" font-family="Geist Mono Variable, monospace" fill="#c2621a">EOS</text>` : ''}</svg>
+      <p class="note-line">k = 20 regions, four central ones kept. White panel calibration, 90th percentile, 3-day mean, camera NDVI.</p></article>
+    <span class="tape t2" aria-hidden="true"></span>
+    <figure class="scrap s1"><img src="${img(s.frames[150].f)}" alt="Wheat at the KVK station in February" loading="lazy"></figure>`;
 }
-const steps = document.querySelector('.chain-steps');
-steps.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) selectStep(+b.dataset.step); });
-steps.addEventListener('pointerover', (e) => { const b = e.target.closest('button'); if (b && b.getAttribute('aria-selected') !== 'true' && matchMedia('(hover: hover)').matches) selectStep(+b.dataset.step); });
-steps.addEventListener('keydown', (e) => {
-  if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
-  const btns = [...steps.querySelectorAll('button')];
-  const i = btns.indexOf(document.activeElement);
-  const n = (i + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length;
-  btns[n].focus();
-  selectStep(n);
-  e.preventDefault();
-});
-selectStep(0);
 
-// ---- dot map of cameras and towers -------------------------------------------------------
-(async () => {
-  const svg = document.querySelector('#dotmap');
-  const P = (lon, lat) => [((lon + 180) / 360) * 720, ((90 - lat) / 180) * 360];
-  let g = '';
-  for (let lon = -180; lon <= 180; lon += 30) g += `<path class="grat" d="M${P(lon, 85)[0]} ${P(0, 85)[1]}V${P(0, -60)[1]}"/>`;
-  for (let lat = -60; lat <= 80; lat += 20) g += `<path class="grat" d="M0 ${P(0, lat)[1]}H720"/>`;
-  svg.innerHTML = g;
-  const [cams, stations, mirrored] = await Promise.all([getJSON('data/phenocam/cameras.json').catch(() => []), getJSON('data/stations.json'), getJSON('data/phenocam/mirrored.json').catch(() => ({ series: [] }))]);
-  document.querySelector('#cam-count').textContent = cams.length.toLocaleString('en');
-  document.querySelector('#src-pc').textContent = `${cams.length.toLocaleString('en')} sites on the map. ${mirrored.series.length} records ready to fit.`;
-  let dots = cams.filter((c) => Number.isFinite(c.lat)).map((c) => { const [x, y] = P(c.lon, c.lat); return `<circle class="pc" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.3"/>`; }).join('');
-  fetch('https://amfcdn.lbl.gov/api/v1/site_display/AmeriFlux').then((r) => r.json()).then((af) => {
-    const rings = af.map((s) => P(+s.GRP_LOCATION?.LOCATION_LONG, +s.GRP_LOCATION?.LOCATION_LAT)).filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y)).map(([x, y]) => `<circle class="af" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.7"/>`).join('');
-    svg.insertAdjacentHTML('afterbegin', rings);
-  }).catch(() => {});
-  for (const s of stations) {
-    const [x, y] = P(s.lon, s.lat);
-    dots += `<circle class="ring" cx="${x}" cy="${y}" r="4"/><circle class="st" cx="${x}" cy="${y}" r="2.6"><title>${esc(s.name)}</title></circle>`;
-  }
-  svg.insertAdjacentHTML('beforeend', dots);
-  svg.parentElement.insertAdjacentHTML('beforeend', '<div class="dot-legend"><span><i style="background:#8fd3a8"></i>PhenoCam Network</span><span><i style="border:1px solid #e2a65a"></i>AmeriFlux towers</span><span><i style="background:#f1f2ec"></i>Tower stations</span></div>');
-  const ar = await getJSON('data/archive/index.json').catch(() => null);
-  if (ar) {
-    const n = ar.cameras.reduce((a, c) => a + Object.values(c.counts).reduce((x, y) => x + y, 0), 0);
-    document.querySelector('#src-ar').textContent = `${n.toLocaleString('en')} full-size images from four tower stations.`;
-  }
-})();
+// ---- data services with 3D icons ------------------------------------------------------------------------------
+function dataList() {
+  const rows = [
+    ['weather', 'ERA5 weather', 'Daily temperature, rain, radiation, VPD, reference ET and soil moisture.', 'Open-Meteo'],
+    ['sun', 'NASA POWER', 'Photosynthetically active radiation, humidity and root-zone soil wetness.', 'NASA Langley'],
+    ['satellite', 'MODIS', 'NDVI, EVI, GPP, LAI, FPAR, land surface temperature and ET over the pixel.', 'ORNL DAAC'],
+    ['camera', 'PhenoCam Network', '1,095 cameras with daily green curves, ready to fit.', 'Northern Arizona University'],
+    ['tower', 'AmeriFlux', '860 eddy covariance towers on the map, with the nearest ones listed for your site.', 'Berkeley Lab'],
+    ['stack', 'Station archive', 'Every frame from the PhenoAI towers, streamed by date range.', 'Amazon S3'],
+  ];
+  document.querySelector('#data-list').innerHTML = rows.map(([icon, name, what, who]) => `<li>
+    <picture><source srcset="${asset(`icons/${icon}.avif`)}" type="image/avif"><img src="${asset(`icons/${icon}.webp`)}" alt="" width="72" height="72" loading="lazy" decoding="async"></picture>
+    <div><b>${name}</b><span>${what}</span></div><small>${who}</small></li>`).join('');
+}
 
-// ---- stations --------------------------------------------------------------------------
-(async () => {
+// ---- stations carousel: drag, coast, and resist past either end -------------------------------------------------
+async function stationsRow() {
+  const track = document.querySelector('#st-track');
+  const row = document.querySelector('#st-row');
   const list = await getJSON('data/stations.json');
-  document.querySelector('#st-grid').innerHTML = list.map((s) => `<a class="st-card" href="${asset(`explore/?station=${s.id}`)}">
-    <img src="${asset(s.image)}" alt="Camera view at ${esc(s.name)}" loading="lazy" decoding="async">
-    <span class="txt"><b>${esc(s.name)}</b><span>${esc(s.ecosystem)} · ${esc(s.region.split(',').slice(-1)[0].trim())}</span><span class="since">since ${esc(s.since)}</span></span></a>`).join('');
-})();
+  row.innerHTML = list.map((s) => `<a class="st-item" href="${asset(`explore/?station=${s.id}`)}" draggable="false">
+    <picture><source srcset="${asset(s.image.replace(/\.jpg$/, '.avif'))}" type="image/avif"><img src="${asset(s.image.replace(/\.jpg$/, '.webp'))}" alt="Camera view at ${esc(s.name)}" loading="lazy" decoding="async"></picture>
+    <div><b>${esc(s.name)}</b><span>${esc(s.ecosystem)}. ${esc(s.region)}.</span></div></a>`).join('');
+  let x = 0, v = 0, down = null, moved = 0, raf = 0;
+  const min = () => Math.min(0, track.clientWidth - row.scrollWidth - parseFloat(getComputedStyle(track).paddingLeft) * 2);
+  const place = () => { row.style.transform = `translateX(${x.toFixed(1)}px)`; };
+  const settle = () => {
+    cancelAnimationFrame(raf);
+    const step = () => {
+      const lo = min();
+      if (x > 0 || x < lo) { const target = x > 0 ? 0 : lo; v = (v + (target - x) * 0.12) * 0.7; } else v *= 0.94;
+      x += v;
+      place();
+      if (Math.abs(v) > 0.1 || x > 0.5 || x < lo - 0.5) raf = requestAnimationFrame(step);
+      else { x = Math.max(lo, Math.min(0, x)); place(); }
+    };
+    raf = requestAnimationFrame(step);
+  };
+  track.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    cancelAnimationFrame(raf);
+    down = { x: e.clientX, start: x, t: performance.now(), last: e.clientX };
+    moved = 0; v = 0;
+    track.setPointerCapture(e.pointerId);
+    track.classList.add('drag');
+  });
+  track.addEventListener('pointermove', (e) => {
+    if (!down) return;
+    const d = e.clientX - down.x;
+    moved = Math.max(moved, Math.abs(d));
+    let nx = down.start + d;
+    const lo = min();
+    if (nx > 0) nx *= 0.35;
+    if (nx < lo) nx = lo + (nx - lo) * 0.35;
+    const now = performance.now();
+    v = 0.7 * v + 0.3 * ((e.clientX - down.last) / Math.max(1, now - down.t)) * 16;
+    down.last = e.clientX; down.t = now;
+    x = nx;
+    place();
+  });
+  const up = () => { if (!down) return; down = null; track.classList.remove('drag'); settle(); };
+  track.addEventListener('pointerup', up);
+  track.addEventListener('pointercancel', up);
+  track.addEventListener('click', (e) => { if (moved > 6) { e.preventDefault(); e.stopPropagation(); } }, true);
+  track.addEventListener('keydown', (e) => {
+    const d = { ArrowRight: -416, ArrowLeft: 416 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    v = d / 9;
+    settle();
+  });
+  addEventListener('resize', () => { x = Math.max(min(), Math.min(0, x)); place(); });
+}
 
-void sources;
+heroDemo().catch(() => {});
+reveal();
+mechanism().catch(() => {});
+year().catch(() => {});
+collage().catch(() => {});
+dataList();
+stationsRow().catch(() => {});

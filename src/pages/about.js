@@ -1,4 +1,4 @@
-import { mountShell, mountFooter, sendForm, toast } from '../shell.js';
+import { mountShell, mountFooter, sendForm, toast, shake } from '../shell.js';
 import '../styles/page.css';
 
 mountShell({ page: 'about/' });
@@ -28,7 +28,7 @@ form.addEventListener('submit', async (e) => {
   ];
   let first = null;
   for (const [el, ok, msg] of checks) { err(el, ok ? '' : msg); if (!ok && !first) first = el; }
-  if (first) { first.focus(); return; }
+  if (first) { shake(first.closest('.field')); first.focus(); return; }
   const btn = document.querySelector('#contact-send');
   const status = document.querySelector('#contact-status');
   btn.disabled = true;
@@ -47,3 +47,10 @@ form.addEventListener('submit', async (e) => {
 form.addEventListener('input', (e) => { if (e.target.getAttribute('aria-invalid')) err(e.target, ''); });
 
 if (location.hash) setTimeout(() => document.querySelector(location.hash)?.scrollIntoView(), 50);
+
+// mark the section being read in the contents list
+const links = [...document.querySelectorAll('.toc a')];
+const io = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) links.forEach((a) => a.setAttribute('aria-current', String(a.getAttribute('href') === `#${e.target.id}`)));
+}, { rootMargin: '-30% 0px -60% 0px' });
+document.querySelectorAll('.prose section[id]').forEach((s) => io.observe(s));

@@ -1,31 +1,30 @@
-// Step 1 — files: load images or a series, read the naming scheme, pick the camera.
+// Step 1, Load: station archive, your own folder, or a ready time series.
 
-import { S, emit, on, imageWorker, activeItems, fmt, setStep, panelHTML, bindNav } from './state.js';
+import { S, emit, on, imageWorker, activeItems, fmt, setStep } from './state.js';
+import { record, clearHistory } from './history.js';
 import { parseName, summarise, TYPES } from '../engine/nomenclature.js';
 import { parseTable, dailyColumn } from '../engine/parsers.js';
-import { stations, stationSeries, phenocamSeries, phenocamCameras } from '../connectors/sources.js';
+import { stations, stationSeries, phenocamSeries, phenocamCameras, phenocamMirrored } from '../connectors/sources.js';
 import { asset } from '../config.js';
-import { toast, esc, ICONS } from '../shell.js';
+import { toast, esc, I, shake, fetchWithTimeout } from '../shell.js';
 import { TimeChart } from '../charts/timechart.js';
+import { busyHTML, startOrbs, setBusy } from './orb.js';
+import { setFoot } from './frame.js';
 
 const IMG_RX = /\.(jpe?g|png|webp)$/i;
 const SAMPLE = { id: 'kvk-p2', station: 'kvk' };
 let loading = null;
-
-const ICON = {
-  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>',
-  sample: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 18c4 0 5-1 6.5-5S12 6 14 6s2.5 3 4 7 2 5 3 5"/></svg>',
-  table: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M9 9.5v10"/></svg>',
-  cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M7 18h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.3 9.1 4.5 4.5 0 0 0 7 18Z"/></svg>',
-  tower: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 21l4-8 4 8M9 7h6M7 11h10"/></svg>',
-};
+let ui = null;
+let pick = { camera: null, range: 'year', from: '', to: '', per: 'noon', types: ['RGB'] };
+let seriesPick = '';
 
 function reset() {
   S.items = []; S.rois = []; S.refId = null; S.shifts = null; S.views = []; S.measured = null; S.table = [];
   S.series = null; S.seriesTable = null; S.analysis = null; S.edits = {}; S.camera = null;
-  S.context = { weather: null, modis: {}, file: null, layer: null };
+  S.context = { weather: null, power: null, modis: {}, file: null, layer: null };
   S.dirty = { measure: true, analyze: true };
   imageWorker.postMessage({ type: 'reset', width: 160 });
+  clearHistory();
 }
 
 on('items', (m) => {
@@ -38,19 +37,14 @@ on('items', (m) => {
     if (r.gps && S.site.lat == null) { S.site.lat = r.gps[0]; S.site.lon = r.gps[1]; }
   }
   if (loading) {
-    loading.done = m.done;
-    const bar = document.querySelector('#load-bar i');
-    if (bar) bar.style.width = `${(m.done / m.total) * 100}%`;
-    const txt = document.querySelector('#load-txt');
-    if (txt) txt.textContent = `${m.done.toLocaleString('en')} / ${m.total.toLocaleString('en')}`;
-    if (m.done === m.total) {
-      loading.resolve();
-      loading = null;
-    }
+    S.loading = { label: loading.label, done: m.done, total: m.total };
+    const stage = document.querySelector('#stage');
+    if (stage) setBusy(stage, { detail: `${m.done.toLocaleString('en')} of ${m.total.toLocaleString('en')} images`, progress: m.done / m.total });
+    if (m.done === m.total) { loading.resolve(); loading = null; S.loading = null; }
   }
 });
 
-function addImages(list) {
+function addImages(list, label = 'Reading images') {
   reset();
   S.source = 'images';
   let n = 0;
@@ -60,37 +54,39 @@ function addImages(list) {
     const meta = parseName(name, f.path || f.file?.webkitRelativePath || '');
     S.items.push({ id: `i${n++}`, name, path: f.path || f.file?.webkitRelativePath || name, file: f.file, url: f.url, ...meta, timeSource: meta.time != null ? 'file name' : null, flags: [], excluded: false });
   }
-  if (!S.items.length) throw new Error('No JPEG, PNG or WebP images found. Convert TIFF or RAW first.');
+  if (!S.items.length) throw new Error('No JPEG, PNG or WebP images found. Convert TIFF or RAW files first.');
   const cams = summarise(S.items);
   S.camera = cams[0].camera;
   return new Promise((resolve) => {
-    loading = { resolve, done: 0 };
+    loading = { resolve, label };
+    S.loading = { label, done: 0, total: S.items.length };
     emit('rerender');
     imageWorker.postMessage({ type: 'add', items: S.items.map(({ id, file, url, name, type }) => ({ id, file, url, name, type })) });
   }).then(() => {
     S.items = S.items.filter((i) => !i.error);
     pickReference();
-    emit('rerender');
-    toast(`${S.items.length.toLocaleString('en')} images loaded`);
+    toast(`${S.items.length.toLocaleString('en')} images read`);
   });
 }
 
 export function pickReference() {
-  // the greenest well-exposed RGB frame makes a good reference for drawing AOIs
+  // a green, well-exposed RGB frame makes a good reference for drawing areas
   const cands = activeItems().filter((i) => i.type === 'RGB' && i.whole && !i.excluded && i.quality?.brightness > 60);
-  const best = cands.sort((a, b) => b.whole.g / (b.whole.r + b.whole.g + b.whole.b) - a.whole.g / (a.whole.r + a.whole.g + a.whole.b))[Math.floor(cands.length * 0.1)] || cands[0];
+  const g = (i) => i.whole.g / (i.whole.r + i.whole.g + i.whole.b);
+  const best = cands.sort((a, b) => g(b) - g(a))[Math.floor(cands.length * 0.1)] || cands[0];
   S.refId = best?.id || activeItems()[0]?.id;
 }
 
+const setName = (n) => { S.name = n; const el = document.querySelector('#proj-name'); if (el) el.value = n; };
+
 export async function loadSample() {
-  const man = await (await fetch(asset(`demo/${SAMPLE.id}/manifest.json`))).json();
+  const man = await (await fetchWithTimeout(asset(`demo/${SAMPLE.id}/manifest.json`))).json();
   const st = (await stations()).find((s) => s.id === SAMPLE.station);
-  S.name = 'Rice–wheat field, one year (sample)';
-  document.querySelector('#proj-name').value = S.name;
-  await addImages(man.files.map((f) => ({ name: f, url: asset(`demo/${SAMPLE.id}/${f}`), path: `${SAMPLE.id}/RGB/${f}` })));
+  setName('Rice and wheat, KVK Dhanauri, one year');
+  await addImages(man.files.map((f) => ({ name: f, url: asset(`demo/${SAMPLE.id}/${f}`), path: `${SAMPLE.id}/RGB/${f}` })), 'Reading the sample season');
   S.site = { name: st.name, lat: st.lat, lon: st.lon };
-  if (man.roi) S.rois.push({ id: 'r1', name: 'Crop field', kind: 'vegetation', polygon: man.roi, color: '#33c26b', version: 1 });
-  if (man.panel) S.rois.push({ id: 'p1', name: 'Reference panel', kind: 'panel', polygon: man.panel, color: '#f2f2f2', version: 1 });
+  if (man.roi) S.rois.push({ id: 'r1', name: 'Crop field', kind: 'vegetation', polygon: man.roi, color: '#16a34a', version: 1 });
+  if (man.panel) S.rois.push({ id: 'p1', name: 'White panel', kind: 'panel', polygon: man.panel, color: '#ffffff', version: 1 });
   S.roiId = 'r1';
 }
 
@@ -103,38 +99,48 @@ function useSeries(points, label, kind, site) {
 
 let archiveIndex = null;
 async function archive() {
-  if (!archiveIndex) archiveIndex = await (await fetch(asset('data/archive/index.json'))).json();
+  if (!archiveIndex) archiveIndex = await (await fetchWithTimeout(asset('data/archive/index.json'))).json();
   return archiveIndex;
 }
+const keyCache = new Map();
+async function cameraKeys(camera) {
+  if (!keyCache.has(camera)) keyCache.set(camera, fetchWithTimeout(asset(`data/archive/${camera}.json`)).then((r) => r.json()));
+  return keyCache.get(camera);
+}
 
-/** Stream frames from the station archive (S3 behind CloudFront) without touching the disk. */
-export async function loadArchive({ camera, from, to, perDay, types }) {
-  const idx = await archive();
-  const meta = idx.cameras.find((c) => c.id === camera);
-  const doc = await (await fetch(asset(`data/archive/${camera}.json`))).json();
-  const st = (await stations()).find((x) => x.id === meta.station);
+function selectFrames(doc, { from, to, perDay, types }) {
   const t0 = Date.parse(from) / 864e5, t1 = Date.parse(to) / 864e5 + 1;
-  const pick = [];
+  const out = [];
   for (const type of types) {
     const keys = doc.types[type] || [];
     const byDay = new Map();
     for (const key of keys) {
       const name = key.split('/').pop();
-      const meta2 = parseName(name, key);
-      if (meta2.time == null || meta2.time < t0 || meta2.time >= t1) continue;
-      const h = (meta2.time % 1) * 24;
+      const m = parseName(name, key);
+      if (m.time == null || m.time < t0 || m.time >= t1) continue;
+      const h = (m.time % 1) * 24;
       if (h < S.hours[0] || h > S.hours[1]) continue;
-      if (perDay === 'all') { pick.push({ name, url: doc.base + key, path: key }); continue; }
-      const d = Math.floor(meta2.time);
+      if (perDay === 'all') { out.push({ name, url: doc.base + key, path: key }); continue; }
+      const d = Math.floor(m.time);
       const score = Math.abs(h - 12);
       if (!byDay.has(d) || byDay.get(d).score > score) byDay.set(d, { score, name, url: doc.base + key, path: key });
     }
-    if (perDay !== 'all') pick.push(...byDay.values());
+    if (perDay !== 'all') out.push(...byDay.values());
   }
-  if (!pick.length) throw new Error('No frames in that date range and time window.');
-  S.name = `${st?.name || camera} · ${meta.label} · ${from} to ${to}`;
-  document.querySelector('#proj-name').value = S.name;
-  await addImages(pick);
+  return out;
+}
+
+/** Stream frames from the station archive (S3 behind CloudFront) straight into the Studio. */
+export async function loadArchive({ camera, from, to, perDay, types }) {
+  const idx = await archive();
+  const meta = idx.cameras.find((c) => c.id === camera);
+  if (!meta) throw new Error(`Camera ${camera} is not in the archive.`);
+  const doc = await cameraKeys(camera);
+  const st = (await stations()).find((x) => x.id === meta.station);
+  const frames = selectFrames(doc, { from, to, perDay, types });
+  if (!frames.length) throw new Error('No images in that date range and time window.');
+  setName(`${st?.name || camera}, ${meta.label}, ${from} to ${to}`);
+  await addImages(frames, `Streaming ${frames.length.toLocaleString('en')} images from the archive`);
   S.site = { name: st?.name || camera, lat: st?.lat ?? null, lon: st?.lon ?? null };
 }
 
@@ -143,9 +149,8 @@ export async function loadStation(cameraId) {
   const st = list.find((s) => s.cameras.some((c) => c.id === cameraId));
   if (!st) throw new Error(`Unknown station camera ${cameraId}.`);
   const cam = st.cameras.find((c) => c.id === cameraId);
-  useSeries(await stationSeries(cameraId), `${st.name} · ${cam.label} · GCC (daily 90th pct.)`, 'station', { name: st.name, lat: st.lat, lon: st.lon });
-  S.name = `${st.name} · ${cam.label}`;
-  document.querySelector('#proj-name').value = S.name;
+  useSeries(await stationSeries(cameraId), `${st.name}, ${cam.label}, GCC daily 90th percentile`, 'station', { name: st.name, lat: st.lat, lon: st.lon });
+  setName(`${st.name}, ${cam.label}`);
 }
 
 export async function loadPhenocam(roi, lat, lon) {
@@ -155,9 +160,8 @@ export async function loadPhenocam(roi, lat, lon) {
     const c = (await phenocamCameras()).find((x) => x.id === site);
     if (c) { la = c.lat; lo = c.lon; }
   }
-  useSeries(await phenocamSeries(roi), `PhenoCam ${roi} · GCC (daily 90th pct.)`, 'phenocam', { name: site, lat: la, lon: lo });
-  S.name = `PhenoCam · ${roi}`;
-  document.querySelector('#proj-name').value = S.name;
+  useSeries(await phenocamSeries(roi), `PhenoCam ${roi}, GCC daily 90th percentile`, 'phenocam', { name: site, lat: la, lon: lo });
+  setName(`PhenoCam ${roi}`);
 }
 
 async function loadTableFile(file) {
@@ -167,10 +171,9 @@ async function loadTableFile(file) {
   S.source = 'series';
   S.seriesTable = { name: file.name, ...tbl };
   const col = tbl.preferred || tbl.columns[0];
-  S.series = { label: `${file.name} · ${col}`, points: dailyColumn(tbl, col, 'mean'), kind: 'file', column: col };
+  S.series = { label: `${file.name}, ${col}`, points: dailyColumn(tbl, col, 'mean'), kind: 'file', column: col };
   if (tbl.meta?.lat) S.site = { name: tbl.meta.site || file.name, lat: +tbl.meta.lat, lon: +tbl.meta.lon };
-  S.name = file.name.replace(/\.[a-z0-9]+$/i, '');
-  document.querySelector('#proj-name').value = S.name;
+  setName(file.name.replace(/\.[a-z0-9]+$/i, ''));
 }
 
 function pickFiles({ folder = false, accept = 'image/*' } = {}) {
@@ -208,9 +211,17 @@ async function walkEntries(items) {
   return out;
 }
 
-async function handle(fn) {
-  try { await fn(); emit('rerender'); }
-  catch (err) { toast(err.message, { error: true, ms: 6000 }); emit('rerender'); }
+/** Run a loader; on success move straight on to the first processing step. */
+async function handle(fn, { then } = {}) {
+  try {
+    await fn();
+    if (then != null) setStep(then);
+    else emit('rerender');
+  } catch (err) {
+    loading = null; S.loading = null;
+    toast(err.message, { error: true, ms: 6000 });
+    emit('rerender');
+  }
 }
 
 async function handleFiles(entries) {
@@ -218,192 +229,7 @@ async function handleFiles(entries) {
   const tables = entries.filter((e) => /\.(csv|dat|txt|tsv)$/i.test(e.file.name));
   if (imgs.length) return addImages(imgs);
   if (tables.length) return loadTableFile(tables[0].file);
-  throw new Error('Use JPEG/PNG images or a CSV / .dat file.');
-}
-
-function panelEmpty(p) {
-  p.innerHTML = panelHTML({ step: 0, title: 'Load data', hint: 'Files are read in this browser tab. Nothing is uploaded.', next: false, body: `
-    <div class="sources">
-      <button class="source" data-act="folder"><span class="ic">${ICON.folder}</span><span><b>Image folder</b><span>JPEG or PNG. RGB, IR and NDVI sub-folders are read together.</span></span></button>
-      <button class="source" data-act="sample"><span class="ic">${ICON.sample}</span><span><b>Sample data</b><span>KVK Dhanauri, rice and wheat, 2025–26. 174 images.</span></span></button>
-      <button class="source" data-act="archive"><span class="ic">${ICON.cloud}</span><span><b>Tower archive</b><span>Images from the station cameras, by date range.</span></span></button>
-      <div id="archive-form" hidden></div>
-      <button class="source" data-act="table"><span class="ic">${ICON.table}</span><span><b>Time-series file</b><span>CSV, PhenoCam summary or logger .dat.</span></span></button>
-      <label class="source" for="station-pick"><span class="ic">${ICON.tower}</span><span><b>Network site</b><span>Daily GCC from a station or PhenoCam site.</span>
-        <select class="select" id="station-pick" style="margin-top:8px"><option value="">Choose a site</option></select></span></label>
-    </div>` });
-  p.querySelector('[data-act=folder]').onclick = async () => {
-    const files = await pickFiles({ folder: true });
-    if (files.length) handle(() => handleFiles(files.map((file) => ({ file, path: file.webkitRelativePath }))));
-  };
-  p.querySelector('[data-act=sample]').onclick = () => handle(loadSample);
-  p.querySelector('[data-act=archive]').onclick = () => archiveForm(p.querySelector('#archive-form'));
-  if (S.pendingArchive) archiveForm(p.querySelector('#archive-form'), S.pendingArchive);
-  p.querySelector('[data-act=table]').onclick = async () => {
-    const files = await pickFiles({ accept: '.csv,.dat,.txt,.tsv' });
-    if (files.length) handle(() => loadTableFile(files[0]));
-  };
-  const sel = p.querySelector('#station-pick');
-  stations().then((list) => {
-    const og = document.createElement('optgroup');
-    og.label = 'Tower stations';
-    for (const st of list) for (const c of st.cameras.filter((x) => !x.archiveOnly)) og.append(new Option(`${st.name} · ${c.label}`, `station:${c.id}`));
-    sel.append(og);
-    return fetch(asset('data/phenocam/mirrored.json')).then((r) => r.json()).then((m) => {
-      const og2 = document.createElement('optgroup');
-      og2.label = 'PhenoCam Network';
-      for (const s of m.series) og2.append(new Option(`${s.roi} (${s.first.slice(0, 4)}–${s.last.slice(0, 4)})`, `pc:${s.roi}`));
-      sel.append(og2);
-    });
-  }).catch(() => {});
-  sel.onchange = () => {
-    const [kind, id] = sel.value.split(':');
-    if (!id) return;
-    handle(() => (kind === 'station' ? loadStation(id) : loadPhenocam(id)));
-  };
-}
-
-async function archiveForm(host, preselect) {
-  host.hidden = !host.hidden;
-  if (host.hidden || host.dataset.ready) return;
-  host.dataset.ready = '1';
-  host.className = 'card';
-  host.innerHTML = '<p class="hint">Loading archive list…</p>';
-  try {
-    const idx = await archive();
-    const list = await stations();
-    const name = (c) => `${list.find((s) => s.id === c.station)?.name || c.station} · ${c.label}`;
-    const day = (s) => (s ? `${s.slice(0, 4)}-${s.slice(5, 7)}-${s.slice(8, 10)}` : '');
-    host.innerHTML = `<div class="group">
-      <label class="field"><span>Camera</span><select class="select" id="ar-cam">${idx.cameras.map((c) => `<option value="${c.id}">${esc(name(c))}</option>`).join('')}</select></label>
-      <div class="row2"><label class="field"><span>From</span><input class="input mono" type="date" id="ar-from"></label><label class="field"><span>To</span><input class="input mono" type="date" id="ar-to"></label></div>
-      <div class="group"><span class="label">Images per day</span><div class="seg seg-fill" id="ar-per"><button type="button" aria-pressed="true" data-v="noon">1, nearest noon</button><button type="button" aria-pressed="false" data-v="all">All</button></div></div>
-      <div class="legend" id="ar-types"></div>
-      <p class="hint" id="ar-est"></p>
-      <button class="btn accent sm" id="ar-go">Load images</button></div>`;
-    const cam = host.querySelector('#ar-cam'), from = host.querySelector('#ar-from'), to = host.querySelector('#ar-to');
-    let per = 'noon';
-    const sync = (reset) => {
-      const c = idx.cameras.find((x) => x.id === cam.value);
-      if (reset) {
-        from.min = to.min = day(c.first); from.max = to.max = day(c.last);
-        to.value = day(c.last);
-        const d = new Date(Date.parse(day(c.last)) - 365 * 864e5).toISOString().slice(0, 10);
-        from.value = d < day(c.first) ? day(c.first) : d;
-        host.querySelector('#ar-types').innerHTML = Object.entries(c.counts).map(([t, n]) => `<label class="check"><input type="checkbox" value="${t}" ${t === 'RGB' ? 'checked' : ''}><span>${t} <span class="mono muted">${n.toLocaleString('en')}</span></span></label>`).join('');
-      }
-      const types = [...host.querySelectorAll('#ar-types input:checked')].map((i) => i.value);
-      const days = Math.max(0, (Date.parse(to.value) - Date.parse(from.value)) / 864e5 + 1);
-      const total = Object.values(c.counts).reduce((a, b) => a + b, 0);
-      const perFrame = c.bytes / total;
-      const span = (Date.parse(day(c.last)) - Date.parse(day(c.first))) / 864e5 + 1;
-      const frames = per === 'noon' ? days * types.length : Math.round(days * types.reduce((a, t) => a + c.counts[t] / span, 0) * ((S.hours[1] - S.hours[0]) / 10));
-      host.querySelector('#ar-est').textContent = `${Math.round(frames).toLocaleString('en')} images, about ${Math.round((frames * perFrame) / 1e6).toLocaleString('en')} MB to download.`;
-    };
-    if (preselect && idx.cameras.some((c) => c.id === preselect)) cam.value = preselect;
-    S.pendingArchive = null;
-    cam.onchange = () => sync(true);
-    from.onchange = to.onchange = () => sync(false);
-    host.querySelector('#ar-types').addEventListener('change', () => sync(false));
-    host.querySelector('#ar-per').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; per = b.dataset.v; host.querySelectorAll('#ar-per button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); sync(false); };
-    host.querySelector('#ar-go').onclick = () => {
-      const types = [...host.querySelectorAll('#ar-types input:checked')].map((i) => i.value);
-      if (!types.length) return toast('Select at least one image type.', { error: true });
-      handle(() => loadArchive({ camera: cam.value, from: from.value, to: to.value, perDay: per, types }));
-    };
-    sync(true);
-  } catch (err) {
-    host.innerHTML = `<p class="note warn">Archive list not available: ${esc(err.message)}</p>`;
-  }
-}
-
-function siteFields() {
-  return `<div class="group"><span class="label">Site</span>
-    <label class="field"><span class="sr">Site name</span><input class="input" id="site-name" placeholder="Site name" value="${esc(S.site.name || '')}" /></label>
-    <div class="row2">
-      <label class="field"><span>Latitude</span><input class="input mono" id="site-lat" inputmode="decimal" placeholder="29.93" value="${S.site.lat ?? ''}" /></label>
-      <label class="field"><span>Longitude</span><input class="input mono" id="site-lon" inputmode="decimal" placeholder="77.97" value="${S.site.lon ?? ''}" /></label>
-    </div>
-    <p class="hint">Needed for weather and satellite data.</p></div>`;
-}
-
-function bindSite(p) {
-  p.querySelector('#site-name').oninput = (e) => { S.site.name = e.target.value; };
-  p.querySelector('#site-lat').onchange = (e) => { const v = parseFloat(e.target.value); S.site.lat = Number.isFinite(v) && Math.abs(v) <= 90 ? v : null; };
-  p.querySelector('#site-lon').onchange = (e) => { const v = parseFloat(e.target.value); S.site.lon = Number.isFinite(v) && Math.abs(v) <= 180 ? v : null; };
-}
-
-function panelImages(p) {
-  const cams = summarise(S.items);
-  const active = activeItems();
-  const timed = active.filter((i) => i.time != null).length;
-  p.innerHTML = panelHTML({ step: 0, title: 'Files', nextDisabled: !!loading, body: `
-    ${cams.length > 1 ? `<div class="group"><span class="label">Camera</span><div class="seg" id="cam-seg">${cams.map((c) => `<button type="button" aria-pressed="${c.camera === S.camera}" data-c="${esc(c.camera)}">${esc(c.camera)}</button>`).join('')}</div></div>` : ''}
-    <div class="kpis">
-      <div class="kpi"><span>Images</span><b>${fmt.int(active.length)}</b></div>
-      <div class="kpi"><span>With date</span><b>${fmt.int(timed)}</b></div>
-    </div>
-    ${timed < active.length ? `<p class="note warn">${active.length - timed} images have no date in the name or EXIF. They are skipped.</p>` : ''}
-    <div class="group"><span class="label">Time of day</span>
-      <div class="row2">
-        <label class="field"><span>From (h)</span><input class="input mono" id="h0" type="number" min="0" max="23" step="0.5" value="${S.hours[0]}" /></label>
-        <label class="field"><span>To (h)</span><input class="input mono" id="h1" type="number" min="1" max="24" step="0.5" value="${S.hours[1]}" /></label>
-      </div></div>
-    ${siteFields()}
-    <button class="btn ghost sm" id="start-over" type="button">Load other data</button>` });
-  p.querySelector('#cam-seg')?.addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    S.camera = b.dataset.c;
-    S.rois = []; S.shifts = null; S.dirty.measure = true;
-    pickReference();
-    emit('rerender');
-  });
-  p.querySelector('#h0').onchange = (e) => { S.hours[0] = +e.target.value; S.dirty.measure = true; };
-  p.querySelector('#h1').onchange = (e) => { S.hours[1] = +e.target.value; S.dirty.measure = true; };
-  p.querySelector('#start-over').onclick = () => { reset(); S.source = null; emit('rerender'); };
-  bindNav(p, 0);
-  bindSite(p);
-}
-
-function panelSeries(p) {
-  const tbl = S.seriesTable;
-  p.innerHTML = panelHTML({ step: 0, title: 'Time series', hint: esc(S.series.label), next: false, foot: '<button class="btn accent" type="button" id="to-fit">Next: Fit</button>', body: `
-    ${tbl ? `<div class="group"><span class="label">Format</span><p class="note">${esc(tbl.kind)}${tbl.station ? ` · ${esc(tbl.station)}` : ''}</p>
-      <label class="field"><span>Column</span><select class="select" id="col">${tbl.columns.map((c) => `<option ${c === S.series.column ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>` : ''}
-    <div class="kpis"><div class="kpi"><span>Days</span><b>${fmt.int(S.series.points.length)}</b></div>
-      <div class="kpi"><span>Period</span><b style="font-size:15px">${fmt.short(S.series.points[0]?.t)} – ${fmt.date(S.series.points.at(-1)?.t)}</b></div></div>
-    ${siteFields()}
-    <button class="btn ghost sm" id="start-over" type="button">Load other data</button>` });
-  p.querySelector('#col')?.addEventListener('change', (e) => {
-    S.series = { ...S.series, column: e.target.value, label: `${tbl.name} · ${e.target.value}`, points: dailyColumn(tbl, e.target.value, 'mean') };
-    S.analysis = null;
-    emit('rerender');
-  });
-  p.querySelector('#start-over').onclick = () => { reset(); S.source = null; emit('rerender'); };
-  p.querySelector('#to-fit').onclick = () => setStep(4);
-  bindSite(p);
-}
-
-function stageEmpty(st) {
-  st.innerHTML = `<div class="stage-inner"><div class="drop" id="drop">
-    <div><h2>Drop an image folder here</h2>
-    <p>JPEG or PNG from any phenocam. About one minute for 3,000 images.</p>
-    <div class="acts"><button class="btn accent" data-act="folder">${ICONS.upload} Choose folder</button><button class="btn ghost" data-act="sample">Use sample data</button></div></div>
-  </div></div>`;
-  const drop = st.querySelector('#drop');
-  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
-  drop.addEventListener('drop', async (e) => {
-    e.preventDefault();
-    const entries = await walkEntries([...e.dataTransfer.items]);
-    handle(() => handleFiles(entries));
-  });
-  st.querySelector('[data-act=folder]').onclick = async () => {
-    const files = await pickFiles({ folder: true });
-    if (files.length) handle(() => handleFiles(files.map((file) => ({ file, path: file.webkitRelativePath }))));
-  };
-  st.querySelector('[data-act=sample]').onclick = () => handle(loadSample);
+  throw new Error('Use JPEG, PNG or WebP images, or a CSV or .dat file.');
 }
 
 export function thumbUrl(it) {
@@ -412,42 +238,326 @@ export function thumbUrl(it) {
   return it._obj;
 }
 
-function stageImages(st) {
-  if (loading) {
-    st.innerHTML = `<div class="stage-inner"><div class="card" style="max-width:560px;margin:12vh auto 0;display:grid;gap:12px">
-      <h3 class="h3">Reading images</h3><div class="progress" id="load-bar"><i></i></div><p class="small muted mono" id="load-txt">0</p></div></div>`;
-    return;
-  }
-  const cams = summarise(S.items);
-  const sample = activeItems().filter((i) => i.type === 'RGB' || i.type === 'Color');
-  const step = Math.max(1, Math.floor(sample.length / 36));
-  const picks = sample.filter((_, i) => i % step === 0).slice(0, 36);
-  st.innerHTML = `<div class="stage-inner">
-    <div class="card"><div class="card-head"><h3>File names</h3><span class="small muted">${fmt.int(S.items.length)} files</span></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Camera</th><th>Naming pattern</th>${TYPES.map((t) => `<th class="num">${t}</th>`).join('')}<th>First</th><th>Last</th></tr></thead>
-      <tbody>${cams.map((c) => `<tr><td><b>${esc(c.camera)}</b></td><td class="small">${esc(c.patterns.join(', '))}</td>${TYPES.map((t) => `<td class="num">${c.types[t] ? fmt.int(c.types[t]) : '—'}</td>`).join('')}<td>${fmt.date(c.first)}</td><td>${fmt.date(c.last)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="hint" style="margin-top:10px">IR and NDVI images taken within 3 minutes of an RGB image are paired with it.</p>
-    </div>
-    <div class="card"><div class="card-head"><h3>Images · ${esc(S.camera || '')}</h3><span class="small muted">${step === 1 ? 'all' : `every ${step}th`}</span></div>
-      <div class="thumbs">${picks.map((it) => `<div class="thumb"><img src="${thumbUrl(it)}" alt="" loading="lazy" decoding="async"><span class="cap">${fmt.stamp(it.time)}</span></div>`).join('')}</div>
-    </div></div>`;
+// ---- empty state: choose a source ---------------------------------------------------
+const dayStr = (s) => (s ? `${s.slice(0, 4)}-${s.slice(5, 7)}-${s.slice(8, 10)}` : '');
+const monthYear = (s) => new Date(`${dayStr(s)}T00:00:00Z`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+function rangeDates(c) {
+  const last = dayStr(c.last), first = dayStr(c.first);
+  const back = (d) => { const v = new Date(Date.parse(last) - d * 864e5).toISOString().slice(0, 10); return v < first ? first : v; };
+  if (pick.range === 'month') return [back(30), last];
+  if (pick.range === 'year') return [back(365), last];
+  if (pick.range === 'all') return [first, last];
+  return [pick.from || back(365), pick.to || last];
 }
 
-function stageSeries(st) {
-  st.innerHTML = `<div class="stage-inner"><div class="card"><div class="card-head"><h3>${esc(S.series.label)}</h3></div><div id="sc"></div></div></div>`;
-  const ch = new TimeChart(st.querySelector('#sc'), { height: 360, yLabel: S.series.column || 'GCC' });
-  ch.update({ series: [{ id: 'v', label: 'Value', kind: 'dots', points: S.series.points, color: '#116b3d', r: 2.2, primary: true }] });
+function estimate(c) {
+  const [from, to] = rangeDates(c);
+  const days = Math.max(0, (Date.parse(to) - Date.parse(from)) / 864e5 + 1);
+  const total = Object.values(c.counts).reduce((a, b) => a + b, 0);
+  const span = (Date.parse(dayStr(c.last)) - Date.parse(dayStr(c.first))) / 864e5 + 1;
+  const frames = pick.per === 'noon' ? days * pick.types.length * Math.min(1, total / span / 4) : days * pick.types.reduce((a, t) => a + (c.counts[t] || 0) / span, 0) * ((S.hours[1] - S.hours[0]) / 10);
+  return { frames: Math.round(frames), mb: Math.round((frames * c.bytes) / total / 1e6), from, to };
+}
+
+async function archiveTab(host) {
+  host.innerHTML = '<div class="skel" style="height:160px"></div>';
+  let idx, list;
+  try { [idx, list] = await Promise.all([archive(), stations()]); } catch (err) { host.innerHTML = `<p class="note warn">Archive list not available. ${esc(err.message)}</p>`; return; }
+  if (S.pendingArchive && idx.cameras.some((c) => c.id === S.pendingArchive)) pick.camera = S.pendingArchive;
+  S.pendingArchive = null;
+  pick.camera ||= idx.cameras[0].id;
+  const c = idx.cameras.find((x) => x.id === pick.camera);
+  const st = list.find((s) => s.id === c.station);
+  const e = estimate(c);
+  host.innerHTML = `
+    <div class="sect"><h2 class="sect-title">Camera</h2>
+      <p><b>${esc(st?.name || c.station)}</b>, ${esc(c.label)}<br><span class="muted">${monthYear(c.first)} to ${monthYear(c.last)}</span></p>
+      <p class="hint">Pick another station on the right.</p></div>
+    <div class="sect"><h2 class="sect-title">Dates</h2>
+      <div class="seg fill" id="ar-range">${[['month', '30 days'], ['year', '1 year'], ['all', 'All'], ['custom', 'Custom']].map(([v, l]) => `<button type="button" aria-pressed="${pick.range === v}" data-v="${v}">${l}</button>`).join('')}</div>
+      ${pick.range === 'custom' ? `<div class="row2"><label class="field"><span>From</span><input class="input mono" type="date" id="ar-from" min="${dayStr(c.first)}" max="${dayStr(c.last)}" value="${e.from}"></label><label class="field"><span>To</span><input class="input mono" type="date" id="ar-to" min="${dayStr(c.first)}" max="${dayStr(c.last)}" value="${e.to}"></label></div>` : `<p class="est">${e.from} to ${e.to}</p>`}</div>
+    <div class="sect"><h2 class="sect-title">Images per day</h2>
+      <div class="seg fill" id="ar-per"><button type="button" aria-pressed="${pick.per === 'noon'}" data-v="noon">One, nearest noon</button><button type="button" aria-pressed="${pick.per === 'all'}" data-v="all">All in ${S.hours[0]}–${S.hours[1]} h</button></div></div>
+    <div class="sect"><h2 class="sect-title">Image types</h2>
+      <div class="stack">${Object.entries(c.counts).sort((a, b) => TYPES.indexOf(a[0]) - TYPES.indexOf(b[0])).map(([t, n]) => `<label class="check"><input type="checkbox" value="${t}" ${pick.types.includes(t) ? 'checked' : ''}><span>${t}<span class="sub">${n.toLocaleString('en')} in the archive</span></span></label>`).join('')}</div></div>
+    <div class="sect"><p class="est" id="ar-est">About ${e.frames.toLocaleString('en')} images, ${e.mb.toLocaleString('en')} MB streamed. Nothing is saved to disk.</p></div>`;
+  setFoot(`<button class="btn lg accent next" id="ar-go">${I.download}Load ${e.frames.toLocaleString('en')} images</button>`);
+  host.querySelector('#ar-range').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { pick.range = b.dataset.v; archiveTab(host); } };
+  host.querySelector('#ar-per').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { pick.per = b.dataset.v; archiveTab(host); } };
+  host.querySelector('#ar-from')?.addEventListener('change', (ev) => { pick.from = ev.target.value; archiveTab(host); });
+  host.querySelector('#ar-to')?.addEventListener('change', (ev) => { pick.to = ev.target.value; archiveTab(host); });
+  host.querySelectorAll('.stack input').forEach((cb) => cb.addEventListener('change', () => {
+    pick.types = [...host.querySelectorAll('.stack input:checked')].map((x) => x.value);
+    archiveTab(host);
+  }));
+  document.querySelector('#ar-go').onclick = (ev) => {
+    if (!pick.types.length) { shake(host.querySelector('.stack')); toast('Tick at least one image type.', { error: true }); return; }
+    const [from, to] = rangeDates(c);
+    handle(() => loadArchive({ camera: c.id, from, to, perDay: pick.per, types: pick.types }), { then: 1 });
+    ev.currentTarget.disabled = true;
+  };
+}
+
+async function archiveStage(st) {
+  st.innerHTML = `<div class="stage-pad"><div class="sheet"><div class="sheet-top"><h2>Station archive</h2><span class="caption">Images stream from the archive. Pick a camera.</span></div><div class="st-list" id="st-list"><div class="skel" style="height:88px"></div><div class="skel" style="height:88px"></div><div class="skel" style="height:88px"></div></div></div></div>`;
+  let idx, list;
+  try { [idx, list] = await Promise.all([archive(), stations()]); } catch (err) { st.querySelector('#st-list').innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return; }
+  const host = st.querySelector('#st-list');
+  host.innerHTML = `
+    <button class="st-row" type="button" data-sample><img src="${asset('stations/kvk.webp')}" alt="" width="112" height="72" loading="lazy" decoding="async"><span><b>Sample season</b><span class="meta">KVK Dhanauri, Camera 2. Rice then wheat, Jun 2025 to May 2026, 174 midday images.</span></span><span class="go">Open</span></button>
+    ${idx.cameras.map((c) => {
+      const s = list.find((x) => x.id === c.station);
+      const total = Object.values(c.counts).reduce((a, b) => a + b, 0);
+      return `<button class="st-row" type="button" data-cam="${c.id}" aria-pressed="${c.id === pick.camera}">
+        <img src="${asset((s?.image || '').replace(/\.jpg$/, '.webp'))}" alt="" width="112" height="72" loading="lazy" decoding="async">
+        <span><b>${esc(s?.name || c.station)}, ${esc(c.label)}</b><span class="meta">${esc(s?.ecosystem || '')}. ${monthYear(c.first)} to ${monthYear(c.last)}. ${total.toLocaleString('en')} images.</span>
+          <span class="cams">${Object.keys(c.counts).sort((a, b) => TYPES.indexOf(a) - TYPES.indexOf(b)).map((t) => `<span class="tag">${t}</span>`).join('')}</span></span>
+        <span class="go">${c.id === pick.camera ? 'Selected' : 'Select'}</span></button>`;
+    }).join('')}`;
+  host.onclick = (e) => {
+    const b = e.target.closest('.st-row');
+    if (!b) return;
+    if (b.dataset.sample != null) return handle(loadSample, { then: 1 });
+    pick.camera = b.dataset.cam;
+    host.querySelectorAll('[data-cam]').forEach((x) => { x.setAttribute('aria-pressed', String(x === b)); x.querySelector('.go').textContent = x === b ? 'Selected' : 'Select'; });
+    ui.panelApi.redraw();
+  };
+}
+
+function folderTab(host) {
+  host.innerHTML = `
+    <div class="sect"><h2 class="sect-title">What to load</h2>
+      <p>A folder of JPEG, PNG or WebP frames from one or more phenocams. RGB, IR, NDVI and Color sub-folders are read together and paired by capture time.</p></div>
+    <div class="sect"><h2 class="sect-title">File names</h2>
+      <p>The date and time are read from the name, for example <span class="mono">Photo2_2025_06_01_12_15_14.jpg</span> or <span class="mono">site_20250601_121514.jpg</span>. Without a date in the name, EXIF time is used.</p></div>
+    <div class="sect"><h2 class="sect-title">Privacy</h2><p>Images are read in this browser tab. Nothing is uploaded.</p></div>`;
+  setFoot(`<button class="btn lg accent next" id="pick-folder">${I.folderOpen}Choose a folder</button>`, (f) => { f.querySelector('#pick-folder').onclick = chooseFolder; });
+}
+
+async function chooseFolder() {
+  const files = await pickFiles({ folder: true });
+  if (files.length) handle(() => handleFiles(files.map((file) => ({ file, path: file.webkitRelativePath }))), { then: 1 });
+}
+
+function folderStage(st) {
+  st.innerHTML = `<div class="stage-pad"><div class="drop" id="drop">
+      <svg class="ill" viewBox="0 0 88 88" aria-hidden="true"><g fill="none" stroke-linejoin="round"><rect x="14" y="24" width="52" height="40" rx="6" fill="#fff" stroke="#c9cfcc"/><rect x="20" y="18" width="52" height="40" rx="6" fill="#fff" stroke="#b4bbb7"/><rect x="26" y="12" width="52" height="40" rx="6" fill="#eef6f0" stroke="#0f6b3a"/><path d="M30 44c5 0 6-1 8-6s3.5-12 7.5-12 5 7 7.5 12 3 6 9 6h6" stroke="#0f6b3a" stroke-width="2.2" stroke-linecap="round"/></g></svg>
+      <h2>Drop an image folder here</h2>
+      <p>Or choose it from your disk. About one minute for 3,000 frames on a laptop.</p>
+      <div class="acts"><button class="btn lg accent" data-act="folder">${I.folderOpen}Choose a folder</button><button class="btn lg ghost" data-act="sample">Open the sample season</button></div>
+    </div></div>`;
+  const drop = st.querySelector('#drop');
+  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
+  drop.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const entries = await walkEntries([...e.dataTransfer.items]);
+    handle(() => handleFiles(entries), { then: 1 });
+  });
+  st.querySelector('[data-act=folder]').onclick = chooseFolder;
+  st.querySelector('[data-act=sample]').onclick = () => handle(loadSample, { then: 1 });
+}
+
+async function seriesTab(host) {
+  host.innerHTML = `
+    <div class="sect"><h2 class="sect-title">Daily series from a camera</h2>
+      <label class="field"><span class="sr">Series</span><select class="select" id="series-pick"><option value="">Choose a station or PhenoCam site</option></select></label>
+      <p class="hint">Daily GCC already extracted. Skips straight to curve fitting.</p></div>
+    <div class="sect"><h2 class="sect-title">Your own file</h2>
+      <p>CSV, PhenoCam summary, AmeriFlux or FLUXNET half-hourly, or a Campbell logger TOA5 .dat file.</p>
+      <button class="btn ghost" id="pick-table">${I.table}Choose a file</button></div>`;
+  setFoot(`<button class="btn lg accent next" id="open-series" ${seriesPick ? '' : 'disabled'}>Open series</button>`);
+  const sel = host.querySelector('#series-pick');
+  try {
+    const [list, mirrored] = await Promise.all([stations(), phenocamMirrored()]);
+    const og = document.createElement('optgroup');
+    og.label = 'PhenoAI tower stations';
+    for (const st of list) for (const c of st.cameras.filter((x) => !x.archiveOnly)) og.append(new Option(`${st.name}, ${c.label}`, `station:${c.id}`));
+    const og2 = document.createElement('optgroup');
+    og2.label = 'PhenoCam Network';
+    for (const s of mirrored.series) og2.append(new Option(`${s.roi} (${s.first.slice(0, 4)} to ${s.last.slice(0, 4)})`, `pc:${s.roi}`));
+    sel.append(og, og2);
+    sel.value = seriesPick;
+  } catch { /* lists are optional */ }
+  sel.onchange = () => { seriesPick = sel.value; document.querySelector('#open-series').disabled = !seriesPick; seriesPreview(); };
+  document.querySelector('#open-series').onclick = () => {
+    const [kind, id] = seriesPick.split(':');
+    if (id) handle(() => (kind === 'station' ? loadStation(id) : loadPhenocam(id)), { then: 4 });
+  };
+  host.querySelector('#pick-table').onclick = async () => {
+    const files = await pickFiles({ accept: '.csv,.dat,.txt,.tsv' });
+    if (files.length) handle(() => loadTableFile(files[0]));
+  };
+}
+
+async function seriesPreview() {
+  const st = ui?.stage;
+  if (!st) return;
+  if (!seriesPick) {
+    st.innerHTML = `<div class="stage-pad"><div class="sheet"><div class="sheet-top"><h2>Preview</h2></div><p class="body">Choose a series to see it here before opening it.</p></div></div>`;
+    return;
+  }
+  st.innerHTML = `<div class="stage-pad"><div class="sheet"><div class="sheet-top"><h2>Preview</h2><span class="caption">${esc(seriesPick.split(':')[1])}</span></div><div id="pv"><div class="skel" style="height:320px"></div></div></div></div>`;
+  try {
+    const [kind, id] = seriesPick.split(':');
+    const pts = kind === 'station' ? await stationSeries(id) : await phenocamSeries(id);
+    const host = st.querySelector('#pv');
+    if (!host) return;
+    host.innerHTML = '';
+    new TimeChart(host, { height: 320, yLabel: 'GCC, daily 90th percentile', legend: false }).update({ series: [{ id: 'v', label: 'GCC', kind: 'dots', r: 2, color: '#0f6b3a', points: pts, primary: true }] });
+  } catch (err) {
+    st.querySelector('#pv').innerHTML = `<p class="note warn">${esc(err.message)}</p>`;
+  }
+}
+
+// ---- loaded: summary ------------------------------------------------------------------
+function hourHistogram(items) {
+  const h = new Array(24).fill(0);
+  for (const it of items) if (it.time != null) h[Math.floor(((it.time % 1) + 1) % 1 * 24)]++;
+  const max = Math.max(1, ...h);
+  return `<div class="hours" role="img" aria-label="Images per hour of day">${h.map((n, i) => `<span class="${i >= S.hours[0] && i < S.hours[1] ? 'in' : ''}" style="--v:${(n / max).toFixed(3)}" title="${i}:00, ${n} images"></span>`).join('')}</div><div class="hours-axis mono"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`;
+}
+
+function siteFields(host) {
+  host.insertAdjacentHTML('beforeend', `
+    <div class="sect"><h2 class="sect-title">Site</h2>
+      <label class="field"><span>Name</span><input class="input" id="site-name" value="${esc(S.site.name || '')}" placeholder="Field or forest name"></label>
+      <div class="row2"><label class="field"><span>Latitude</span><input class="input mono" id="site-lat" inputmode="decimal" placeholder="29.93" value="${S.site.lat ?? ''}"></label>
+      <label class="field"><span>Longitude</span><input class="input mono" id="site-lon" inputmode="decimal" placeholder="77.97" value="${S.site.lon ?? ''}"></label></div>
+      <p class="hint">Used for weather, satellite and flux data in the last step. Paste "29.93, 77.97" into either box.</p></div>`);
+  host.querySelector('#site-name').onchange = (e) => record('Rename site', () => { S.site.name = e.target.value; });
+  const coord = (input, key, lim) => {
+    input.onchange = () => {
+      const raw = input.value.trim().replace(/[°\s]+/g, ' ');
+      const both = raw.split(/[,;]\s*|\s+/).map((x) => parseFloat(x.replace(',', '.'))).filter(Number.isFinite);
+      if (both.length === 2) {
+        record('Set site location', () => { S.site.lat = both[0]; S.site.lon = both[1]; });
+        host.querySelector('#site-lat').value = both[0];
+        host.querySelector('#site-lon').value = both[1];
+        return;
+      }
+      const v = parseFloat(raw.replace(',', '.'));
+      if (raw && (!Number.isFinite(v) || Math.abs(v) > lim)) { input.setAttribute('aria-invalid', 'true'); shake(input); return; }
+      input.removeAttribute('aria-invalid');
+      record('Set site location', () => { S.site[key] = raw ? v : null; });
+    };
+  };
+  coord(host.querySelector('#site-lat'), 'lat', 90);
+  coord(host.querySelector('#site-lon'), 'lon', 180);
+}
+
+function imagesPanel(ui2) {
+  const cams = summarise(S.items);
+  ui2.panelApi = ui2.panel({
+    step: 0, total: ui2.total, title: 'Load', hint: `${fmt.int(S.items.length)} files read.`,
+    tabs: [{ id: 'summary', label: 'Summary' }, { id: 'hours', label: 'Time of day' }, { id: 'site', label: 'Site' }],
+    next: ui2.nextStep('Continue to Clean'),
+    body: (tab, host) => {
+      const active = activeItems();
+      const timed = active.filter((i) => i.time != null).length;
+      if (tab === 'summary') {
+        host.innerHTML = `
+          ${cams.length > 1 ? `<div class="sect"><h2 class="sect-title">Camera</h2><div class="seg fill" id="cam-seg">${cams.map((c) => `<button type="button" aria-pressed="${c.camera === S.camera}" data-c="${esc(c.camera)}">${esc(c.camera)}</button>`).join('')}</div></div>` : ''}
+          <div class="stats"><div class="stat"><span>Images</span><b>${fmt.int(active.length)}</b></div><div class="stat"><span>With a date</span><b>${fmt.int(timed)}</b></div></div>
+          ${timed < active.length ? `<p class="note warn">${active.length - timed} images have no date in the name or EXIF. They are left out.</p>` : ''}
+          <div class="sect"><h2 class="sect-title">Image types</h2><div class="stack">${TYPES.filter((t) => active.some((i) => i.type === t)).map((t) => `<p class="body-sm"><b>${t}</b>&ensp;${fmt.int(active.filter((i) => i.type === t).length)}</p>`).join('')}</div>
+          <p class="hint">IR and NDVI frames taken within 3 minutes of an RGB frame are paired with it.</p></div>
+          <button class="btn plain" id="start-over">${I.arrowLeft}Load different data</button>`;
+        host.querySelector('#cam-seg')?.addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (!b || b.dataset.c === S.camera) return;
+          S.camera = b.dataset.c;
+          S.rois = []; S.shifts = null; S.dirty.measure = true;
+          pickReference();
+          emit('rerender');
+        });
+        host.querySelector('#start-over').onclick = () => { reset(); S.source = null; emit('rerender'); };
+      } else if (tab === 'hours') {
+        host.innerHTML = `
+          <div class="sect"><h2 class="sect-title">Images per hour</h2>${hourHistogram(active)}</div>
+          <div class="sect"><h2 class="sect-title">Keep images taken between</h2>
+            <div class="row2"><label class="field"><span>From hour</span><input class="input mono" id="h0" type="number" min="0" max="23" step="0.5" value="${S.hours[0]}"></label>
+            <label class="field"><span>To hour</span><input class="input mono" id="h1" type="number" min="1" max="24" step="0.5" value="${S.hours[1]}"></label></div>
+            <p class="hint">Midday frames have the most stable light. PhenoAI uses 08:00 to 16:00 by default; 10:00 to 14:00 is stricter.</p></div>`;
+        const set = (k, v) => record('Change time window', () => { S.hours[k] = v; S.dirty.measure = true; });
+        host.querySelector('#h0').onchange = (e) => { set(0, +e.target.value); ui2.panelApi.redraw(); };
+        host.querySelector('#h1').onchange = (e) => { set(1, +e.target.value); ui2.panelApi.redraw(); };
+      } else siteFields(host);
+    },
+  });
+}
+
+function imagesStage(st) {
+  const cams = summarise(S.items);
+  const sample = activeItems().filter((i) => (i.type === 'RGB' || i.type === 'Color') && i.time != null).sort((a, b) => a.time - b.time);
+  const step = Math.max(1, Math.floor(sample.length / 48));
+  const picks = sample.filter((_, i) => i % step === 0).slice(0, 48);
+  st.innerHTML = `<div class="stage-pad">
+    <div class="sheet"><div class="sheet-top"><h2>File names</h2><span class="caption">${fmt.int(S.items.length)} files, ${cams.length} camera${cams.length > 1 ? 's' : ''}</span></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Camera</th><th>Name pattern</th>${TYPES.map((t) => `<th class="num">${t}</th>`).join('')}<th>First</th><th>Last</th></tr></thead>
+      <tbody>${cams.map((c) => `<tr><td><b>${esc(c.camera)}</b></td><td>${esc(c.patterns.join(', '))}</td>${TYPES.map((t) => `<td class="num">${c.types[t] ? fmt.int(c.types[t]) : '—'}</td>`).join('')}<td>${fmt.date(c.first)}</td><td>${fmt.date(c.last)}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="sheet"><div class="sheet-top"><h2>Contact sheet</h2><span class="caption">${step === 1 ? 'every image' : `every ${step}th image`}, ${esc(S.camera || '')}</span></div>
+      <div class="thumbs">${picks.map((it) => `<div class="thumb"><img src="${thumbUrl(it)}" alt="Frame from ${fmt.stamp(it.time)}" loading="lazy" decoding="async"><span class="cap">${fmt.stamp(it.time)}</span></div>`).join('')}</div></div>
+  </div>`;
+}
+
+function seriesLoaded(ui2) {
+  const tbl = S.seriesTable;
+  ui2.panelApi = ui2.panel({
+    step: 0, total: ui2.total, title: 'Load', hint: esc(S.series.label),
+    tabs: [{ id: 'summary', label: 'Summary' }, { id: 'site', label: 'Site' }],
+    next: { label: 'Continue to Fit', run: () => setStep(4) },
+    body: (tab, host) => {
+      if (tab === 'site') return siteFields(host);
+      host.innerHTML = `
+        ${tbl ? `<div class="sect"><h2 class="sect-title">Format</h2><p>${esc(tbl.kind)}${tbl.station ? `, ${esc(tbl.station)}` : ''}</p>
+          <label class="field"><span>Column to fit</span><select class="select" id="col">${tbl.columns.map((c) => `<option ${c === S.series.column ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>` : ''}
+        <div class="stats"><div class="stat"><span>Days</span><b>${fmt.int(S.series.points.length)}</b></div><div class="stat"><span>From</span><b class="sm">${fmt.date(S.series.points[0]?.t)}</b></div><div class="stat"><span>To</span><b class="sm">${fmt.date(S.series.points.at(-1)?.t)}</b></div></div>
+        <p class="hint">Image steps are skipped for a ready series.</p>
+        <button class="btn plain" id="start-over">${I.arrowLeft}Load different data</button>`;
+      host.querySelector('#col')?.addEventListener('change', (e) => {
+        S.series = { ...S.series, column: e.target.value, label: `${tbl.name}, ${e.target.value}`, points: dailyColumn(tbl, e.target.value, 'mean') };
+        S.analysis = null;
+        emit('rerender');
+      });
+      host.querySelector('#start-over').onclick = () => { reset(); S.source = null; emit('rerender'); };
+    },
+  });
+  ui2.stage.innerHTML = `<div class="stage-pad"><div class="sheet"><div class="sheet-top"><h2>${esc(S.series.label)}</h2></div><div id="sc"></div></div></div>`;
+  new TimeChart(ui2.stage.querySelector('#sc'), { height: 380, yLabel: S.series.column || 'GCC', legend: false }).update({ series: [{ id: 'v', label: 'Value', kind: 'dots', points: S.series.points, color: '#0f6b3a', r: 2.4, primary: true }] });
+  ui2.dock(null);
 }
 
 export default {
-  id: 'files',
-  label: 'Files',
-  hint: 'Load images or a series',
-  available: () => true,
-  render(p, st) {
-    if (!S.source) { panelEmpty(p); stageEmpty(st); return; }
-    if (S.source === 'images') { panelImages(p); stageImages(st); return; }
-    panelSeries(p); stageSeries(st);
+  id: 'load',
+  label: 'Load',
+  locked: () => null,
+  status: () => (S.source === 'images' && !S.loading ? `${fmt.int(activeItems().length)} images` : S.source === 'series' ? `${fmt.int(S.series?.points.length)} days` : ''),
+  leave() { ui = null; },
+  render(u) {
+    ui = u;
+    if (S.loading) {
+      u.panelApi = u.panel({ step: 0, total: u.total, title: 'Load', hint: 'Reading images. The next steps open when this finishes.', body: (t, host) => { host.innerHTML = '<div class="skel" style="height:120px"></div><div class="skel" style="height:64px"></div>'; } });
+      u.stage.innerHTML = busyHTML(esc(S.loading.label), `${S.loading.done.toLocaleString('en')} of ${S.loading.total.toLocaleString('en')} images`);
+      startOrbs(u.stage, 64);
+      setBusy(u.stage, { progress: S.loading.done / S.loading.total });
+      u.dock(null);
+      return;
+    }
+    if (S.source === 'images') { imagesPanel(u); imagesStage(u.stage); u.dock(null); return; }
+    if (S.source === 'series') { seriesLoaded(u); return; }
+    u.dock(null);
+    u.panelApi = u.panel({
+      step: 0, total: u.total, title: 'Load images', hint: 'Start from the station archive, a folder on your computer, or a daily series.',
+      tabs: [{ id: 'archive', label: 'Station archive' }, { id: 'folder', label: 'Your folder' }, { id: 'series', label: 'Daily series' }],
+      tab: S.pendingArchive ? 'archive' : undefined,
+      body: (tab, host) => {
+        if (tab === 'archive') { archiveTab(host); if (!u.stage.querySelector('#st-list')) archiveStage(u.stage); }
+        else if (tab === 'folder') { folderTab(host); folderStage(u.stage); }
+        else { seriesTab(host); seriesPreview(); }
+      },
+    });
   },
 };
 
