@@ -9,3 +9,7 @@ __pycache__/
 .env
 .env.*
 tools/icons/out/
+
+# Firebase deploy settings with personal values
+infra/firebase/firebase.local.json
+infra/firebase/.firebaserc
