@@ -55,3 +55,5 @@
 .nf { min-height: 70vh; display: grid; align-content: center; justify-items: start; gap: 20px; padding: 160px 0 96px; }
 .nf-curve { width: 320px; max-width: 100%; }
 .nf-acts { display: flex; gap: 12px; flex-wrap: wrap; }
+@media (max-width: 640px) { .tbl-doc { display: block; max-width: 100%; overflow-x: auto; } }
+.form legend.sr { width: 1px; float: none; }

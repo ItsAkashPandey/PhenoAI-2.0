@@ -1,7 +1,7 @@
 import './styles/base.css';
 import { asset, CONFIG } from './config.js';
 import { I } from './icons.js';
-import { backendReady, submit } from './backend.js';
+import { backendReady, submit, warm } from './backend.js';
 
 export { I };
 
@@ -107,6 +107,7 @@ export function mountFooter() {
           <li><a href="${CONFIG.repo}" rel="noopener">Source code</a></li>
           <li><a href="${CONFIG.package}" rel="noopener">Python package</a></li>
           <li><a href="${asset('about/')}#contact">Contact</a></li>
+          <li><a href="mailto:${CONFIG.contactEmail}">${CONFIG.contactEmail}</a></li>
         </ul></div>
       </div>
       <div class="legal"><span>© ${new Date().getFullYear()} PhenoAI contributors. MIT licence.</span>
@@ -251,9 +252,11 @@ export async function fetchWithTimeout(url, { timeout = 20000, ...opts } = {}) {
 
 /** Email copy of a form through FormSubmit; works once the inbox owner has activated it. */
 async function emailForm(subject, fields) {
-  // FormSubmit sometimes takes over a minute to answer, so wait longer than for data services
+  // FormSubmit sometimes takes over a minute to answer, so wait longer than for data services;
+  // keepalive lets the copy finish even if the person leaves the page
   const res = await fetchWithTimeout(CONFIG.formEndpoint, {
     timeout: 90000,
+    keepalive: true,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ _subject: subject, _template: 'table', _captcha: 'false', ...fields }),
@@ -265,12 +268,20 @@ async function emailForm(subject, fields) {
 
 /**
  * Contact, feedback and camera forms. With sign-in set up, the form is stored in the
- * admin inbox and an email copy is tried as well; either one reaching us is success.
+ * admin inbox (about a second) and the person is told at once; the email copy goes out
+ * in the background. Without it, or if the inbox write fails, the email is waited for.
  */
 export async function sendForm(type, subject, fields) {
-  const jobs = [emailForm(subject, fields)];
-  if (backendReady()) jobs.unshift(submit(type, subject, fields));
-  const res = await Promise.allSettled(jobs);
-  if (res.some((r) => r.status === 'fulfilled')) return;
-  throw res[0].reason;
+  const email = emailForm(subject, fields);
+  if (backendReady()) {
+    try {
+      await submit(type, subject, fields);
+      email.catch(() => {});
+      return;
+    } catch { /* fall back to the email copy */ }
+  }
+  await email;
 }
+
+// a form getting focus starts loading the inbox SDK, so the send itself is quick
+addEventListener('focusin', (e) => { if (e.target.closest?.('form')) warm(); }, { passive: true });

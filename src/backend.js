@@ -6,13 +6,17 @@ import { CONFIG } from './config.js';
 
 export const backendReady = () => !!CONFIG.firebase?.apiKey;
 
-let fb = null;
-async function sdk() {
-  if (!backendReady()) throw new Error('Sign-in is not set up on this site yet.');
-  if (fb) return fb;
-  const [app, A, F] = await Promise.all([import('firebase/app'), import('firebase/auth'), import('firebase/firestore')]);
-  const a = app.initializeApp(CONFIG.firebase);
-  fb = { A, F, auth: A.getAuth(a), db: F.getFirestore(a) };
+let fb = null; // one shared load, however many callers ask at once
+/** Start loading the SDK early (a form got focus), so sending does not wait for it. */
+export const warm = () => { if (backendReady()) sdk().catch(() => {}); };
+
+function sdk() {
+  if (!backendReady()) return Promise.reject(new Error('Sign-in is not set up on this site yet.'));
+  fb ||= Promise.all([import('firebase/app'), import('firebase/auth'), import('firebase/firestore')]).then(([app, A, F]) => {
+    const a = app.initializeApp(CONFIG.firebase);
+    return { A, F, auth: A.getAuth(a), db: F.getFirestore(a) };
+  });
+  fb.catch(() => { fb = null; });
   return fb;
 }
 

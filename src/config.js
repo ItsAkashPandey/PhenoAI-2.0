@@ -7,7 +7,7 @@ export const CONFIG = {
   repo: 'https://github.com/ItsAkashPandey/PhenoAI-2.0',
   package: 'https://github.com/ItsAkashPandey/phenoAI-package',
   paper: 'https://doi.org/10.1016/j.ecoinf.2025.103134',
-  contactEmail: 'pheno@bhoomicam.com',
+  contactEmail: 'hello@akashpandey.com',
   // Email copy of every form. FormSubmit forwards JSON posts to this inbox; the first
   // submission sends a one-time activation mail to that address.
   formEndpoint: 'https://formsubmit.co/ajax/hello@akashpandey.com',
