@@ -251,8 +251,9 @@ export async function fetchWithTimeout(url, { timeout = 20000, ...opts } = {}) {
 
 /** Email copy of a form through FormSubmit; works once the inbox owner has activated it. */
 async function emailForm(subject, fields) {
+  // FormSubmit sometimes takes over a minute to answer, so wait longer than for data services
   const res = await fetchWithTimeout(CONFIG.formEndpoint, {
-    timeout: 15000,
+    timeout: 90000,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ _subject: subject, _template: 'table', _captcha: 'false', ...fields }),
