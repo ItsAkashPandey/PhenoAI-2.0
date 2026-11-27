@@ -94,7 +94,7 @@ async function heroDemo() {
         <span class="fx-bar-line" style="width:82%"></span><span class="fx-bar-line" style="width:64%"></span><span class="fx-bar-line" style="width:72%"></span>
         <div class="fx-btn" id="fx-btn">Continue</div></div>
       <div class="fx-main">
-        <div class="fx-scene" data-scene="load"><div class="fx-thumbs">${thumbs.map((f) => `<img src="${img(f.f)}" alt="" loading="lazy" decoding="async">`).join('')}</div></div>
+        <div class="fx-scene" data-scene="load"><div class="fx-thumbs">${thumbs.map((f) => `<img src="${img(f.f)}" alt="" decoding="async">`).join('')}</div></div>
         <div class="fx-scene" data-scene="area"><div class="fx-frame"><img src="${img(ref.f)}" alt="" decoding="async"><svg viewBox="0 0 1 1" preserveAspectRatio="none"><polygon id="fx-poly" points="" fill="rgba(34,197,94,0.18)" stroke="#4ade80" stroke-width="0.008" vector-effect="non-scaling-stroke" style="stroke-width:2.5px"/></svg></div></div>
         <div class="fx-scene" data-scene="fit"><svg class="fx-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
           ${[0, 0.5, 1].map((k) => `<line x1="${pl}" x2="${W - pr}" y1="${pt + k * (H - pt - pb)}" y2="${pt + k * (H - pt - pb)}" stroke="rgb(15 18 17 / 0.08)"/>`).join('')}
@@ -143,7 +143,10 @@ async function heroDemo() {
     $('#fx-res').classList.add('on');
     cursor.style.opacity = '0';
   };
-  if (reduced) { final(); return; }
+  // the finished result is shown until the demo scrolls into view, so it is never an empty frame
+  final();
+  if (reduced) return;
+  cursor.style.opacity = '';
   cursor.style.transform = 'translate(80%, 80%)';
   const poly = roi.map(([x, y]) => [x, y]);
   for (;;) {

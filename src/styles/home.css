@@ -30,12 +30,12 @@
 .fx-float.res dd { margin: 0; font: 500 12px/18px var(--mono); color: var(--ink); }
 .fx-float.roi.on { opacity: 1; transform: translateZ(40px); }
 .fx-float.res.on { opacity: 1; transform: translateZ(90px); }
-.fx { position: absolute; inset: 0; transform: translateZ(0); border-radius: var(--r-2xl); background: var(--surface); border: 1px solid var(--line-2); box-shadow: var(--shadow-3); overflow: hidden; display: grid; grid-template-rows: 40px 44px minmax(0, 1fr); font-size: 13px; line-height: 18px; }
+.fx { position: absolute; inset: 0; transform: translateZ(0); border-radius: var(--r-2xl); background: var(--surface); border: 1px solid var(--line-2); box-shadow: var(--shadow-3); overflow: hidden; display: grid; grid-template-rows: 40px 44px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); font-size: 13px; line-height: 18px; }
 .fx-bar { display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line); }
 .fx-bar svg { width: 20px; height: 20px; }
 .fx-bar b { font-size: 13px; font-weight: 600; }
 .fx-bar .grow { flex: 1; }
-.fx-steps { display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.fx-steps { display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); min-width: 0; overflow: hidden; }
 .fx-steps span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-4); font-weight: 600; font-size: 12px; transition: color var(--d-ui) var(--ease); }
 .fx-steps span i { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid currentColor; display: grid; place-items: center; font: 600 10px/1 var(--mono); font-style: normal; transition: background-color var(--d-ui) var(--ease), color var(--d-ui), border-color var(--d-ui); }
 .fx-steps span.on { color: var(--ink); }
@@ -220,8 +220,11 @@
 @media (max-width: 640px) {
   .hero { padding: 104px 0 64px; }
   .hero-demo { aspect-ratio: auto; min-height: 420px; perspective: none; }
-  .fx-stage { transform: none !important; }
+  .fx-stage { transform: none !important; transform-style: flat; will-change: auto; }
+  .fx-stage::after { display: none; }
+  .fx { transform: none; }
   .fx-float { display: none; }
+  .fx-steps span:not(.on) { font-size: 0; gap: 0; }
   .fx-body { grid-template-columns: 1fr; }
   .fx-side { display: none; }
   .chain { grid-template-columns: 1fr 1fr; }
