@@ -12,7 +12,8 @@ export const warm = () => { if (backendReady()) sdk().catch(() => {}); };
 
 function sdk() {
   if (!backendReady()) return Promise.reject(new Error('Sign-in is not set up on this site yet.'));
-  fb ||= Promise.all([import('firebase/app'), import('firebase/auth'), import('firebase/firestore')]).then(([app, A, F]) => {
+  // Firestore Lite: each read or write is one HTTPS request, no long-lived streaming channel
+  fb ||= Promise.all([import('firebase/app'), import('firebase/auth'), import('firebase/firestore/lite')]).then(([app, A, F]) => {
     const a = app.initializeApp(CONFIG.firebase);
     return { A, F, auth: A.getAuth(a), db: F.getFirestore(a) };
   });
