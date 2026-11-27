@@ -263,7 +263,9 @@ function estimate(c) {
 async function archiveTab(host) {
   host.innerHTML = '<div class="skel" style="height:160px"></div>';
   let idx, list;
-  try { [idx, list] = await Promise.all([archive(), stations()]); } catch (err) { host.innerHTML = `<p class="note warn">Archive list not available. ${esc(err.message)}</p>`; return; }
+  try { [idx, list] = await Promise.all([archive(), stations()]); } catch (err) { if (host.isConnected) host.innerHTML = `<p class="note warn">Archive list not available. ${esc(err.message)}</p>`; return; }
+  // the user may have moved on (sample, another tab) while the list loaded
+  if (!host.isConnected || S.source || S.loading) return;
   if (S.pendingArchive && idx.cameras.some((c) => c.id === S.pendingArchive)) pick.camera = S.pendingArchive;
   S.pendingArchive = null;
   pick.camera ||= idx.cameras[0].id;
@@ -302,8 +304,9 @@ async function archiveTab(host) {
 async function archiveStage(st) {
   st.innerHTML = `<div class="stage-pad"><div class="sheet"><div class="sheet-top"><h2>Station archive</h2><span class="caption">Images stream from the archive. Pick a camera.</span></div><div class="st-list" id="st-list"><div class="skel" style="height:88px"></div><div class="skel" style="height:88px"></div><div class="skel" style="height:88px"></div></div></div></div>`;
   let idx, list;
-  try { [idx, list] = await Promise.all([archive(), stations()]); } catch (err) { st.querySelector('#st-list').innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return; }
+  try { [idx, list] = await Promise.all([archive(), stations()]); } catch (err) { const h = st.querySelector('#st-list'); if (h) h.innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return; }
   const host = st.querySelector('#st-list');
+  if (!host) return;
   host.innerHTML = `
     <button class="st-row" type="button" data-sample><img src="${asset('stations/kvk.webp')}" alt="" width="112" height="72" loading="lazy" decoding="async"><span><b>Sample season</b><span class="meta">KVK Dhanauri, Camera 2. Rice then wheat, Jun 2025 to May 2026, 174 midday images.</span></span><span class="go">Open</span></button>
     ${idx.cameras.map((c) => {
@@ -377,6 +380,7 @@ async function seriesTab(host) {
     const og2 = document.createElement('optgroup');
     og2.label = 'PhenoCam Network';
     for (const s of mirrored.series) og2.append(new Option(`${s.roi} (${s.first.slice(0, 4)} to ${s.last.slice(0, 4)})`, `pc:${s.roi}`));
+    if (!sel.isConnected) return;
     sel.append(og, og2);
     sel.value = seriesPick;
   } catch { /* lists are optional */ }
@@ -403,11 +407,12 @@ async function seriesPreview() {
     const [kind, id] = seriesPick.split(':');
     const pts = kind === 'station' ? await stationSeries(id) : await phenocamSeries(id);
     const host = st.querySelector('#pv');
-    if (!host) return;
+    if (!host || S.source) return;
     host.innerHTML = '';
     new TimeChart(host, { height: 320, yLabel: 'GCC, daily 90th percentile', legend: false }).update({ series: [{ id: 'v', label: 'GCC', kind: 'dots', r: 2, color: '#0f6b3a', points: pts, primary: true }] });
   } catch (err) {
-    st.querySelector('#pv').innerHTML = `<p class="note warn">${esc(err.message)}</p>`;
+    const pv = st.querySelector('#pv');
+    if (pv) pv.innerHTML = `<p class="note warn">${esc(err.message)}</p>`;
   }
 }
 
