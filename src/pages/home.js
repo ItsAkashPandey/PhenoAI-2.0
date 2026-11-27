@@ -58,9 +58,9 @@ const sampleP = (async () => {
     for (const { fit } of fits) {
       const m = fit.metrics;
       if (m.sos == null || t < m.sos - 10 || t > m.eos + 10) continue;
-      return t < m.sos ? 'sowing' : t < m.pos - 6 ? 'green-up' : t <= m.pos + 6 ? 'peak' : t < m.eos ? 'senescence' : 'harvest';
+      return t < m.sos ? 'before SOS' : t < m.pos - 6 ? 'green-up' : t <= m.pos + 6 ? 'peak (POS)' : t < m.eos ? 'senescence' : 'after EOS';
     }
-    return 'fallow';
+    return 'between seasons';
   };
   const near = (t) => pts.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a), pts[0]);
   return { pts, frames, man, res, fits, fitted, stageAt, stageName, near, t0, t1 };
@@ -261,7 +261,7 @@ async function mechanism() {
     <line x1="${axis[0][0]}" y1="${axis[0][1]}" x2="${axis[1][0]}" y2="${axis[1][1]}" class="iso-hair faint"/>
     <text class="iso-label" x="${axis[1][0] + 6}" y="${axis[1][1] + 4}">time</text>
     ${planes}${prism}${drops}
-    <text class="iso-label" x="${iso(0, wallY, 0)[0]}" y="${iso(0, wallY, 0)[1] + 16}">daily GCC and the fitted curve</text>
+    <text class="iso-label" x="${iso(0, wallY, 0)[0]}" y="${iso(0, wallY, 0)[1] + 34}">daily GCC and fitted curve</text>
   </svg>`;
   const svg = fig.querySelector('svg');
   const date = document.querySelector('#mr-date'), gcc = document.querySelector('#mr-gcc'), stg = document.querySelector('#mr-stage');
@@ -435,15 +435,15 @@ async function collage() {
       <h3><a href="https://doi.org/10.1016/j.ecoinf.2025.103134" rel="noopener">PhenoAI: a deep learning Python framework to process close-range time-lapse PhenoCam data</a></h3>
       <p class="au">Kumar, Khare and Rossi</p>
       <svg viewBox="0 0 260 120" role="img" aria-label="Vegetation mask split into five k-means regions"><rect width="260" height="120" rx="4" fill="#eef1ee"/>${cells.join('')}<text x="250" y="114" text-anchor="end" font-size="10" font-family="Geist Mono Variable, monospace" fill="#0f1211">k = 5</text></svg>
-      <p class="note-line">Mask, then k-means regions inside it. Five quality filters. Double logistic with SOS and EOS at a share of the amplitude.</p></article>
+      <p class="note-line">Five image quality filters, CNN vegetation mask, k-means ROIs (k = 5), double logistic fit with SOS and EOS at a relative amplitude threshold.</p></article>
     <span class="tape t1" aria-hidden="true"></span>
     <article class="paper p2"><p class="jr">Ecological Informatics 96, 103821 (2026)</p>
       <h3><a href="https://doi.org/10.1016/j.ecoinf.2026.103821" rel="noopener">Evaluation of PlanetScope and Sentinel-2 derived wheat crop phenology using infrared-enabled PhenoCam and field observations</a></h3>
-      <p class="au">Kumar and co-authors</p>
+      <p class="au">Kumar et al.</p>
       <svg viewBox="0 0 260 110" role="img" aria-label="Double logistic curve with tangents at start and end of season"><rect width="260" height="110" rx="4" fill="#eef1ee"/><path d="${path}" fill="none" stroke="#0f6b3a" stroke-width="2"/>${m.sos ? tangent(m.sos, 1) : ''}${m.eos ? tangent(m.eos, 1) : ''}
         ${m.sos ? `<circle cx="${X(m.sos)}" cy="${Y(ys[xs.findIndex((g) => g >= m.sos)])}" r="3.5" fill="#15803d"/><text x="${X(m.sos) - 6}" y="104" font-size="9" font-family="Geist Mono Variable, monospace" fill="#15803d">SOS</text>` : ''}
         ${m.eos ? `<circle cx="${X(m.eos)}" cy="${Y(ys[xs.findIndex((g) => g >= m.eos)])}" r="3.5" fill="#c2621a"/><text x="${X(m.eos) - 6}" y="104" font-size="9" font-family="Geist Mono Variable, monospace" fill="#c2621a">EOS</text>` : ''}</svg>
-      <p class="note-line">k = 20 regions, four central ones kept. White panel calibration, 90th percentile, 3-day mean, camera NDVI.</p></article>
+      <p class="note-line">k = 20 with four central ROIs, white panel calibration, daily 90th percentile, 3-day moving average and NDVI from the infrared channel.</p></article>
     <span class="tape t2" aria-hidden="true"></span>
     <figure class="scrap s1"><img src="${img(s.frames[150].f)}" alt="Wheat at the KVK station in February" loading="lazy"></figure>`;
 }
@@ -451,12 +451,12 @@ async function collage() {
 // ---- data services with 3D icons ------------------------------------------------------------------------------
 function dataList() {
   const rows = [
-    ['weather', 'ERA5 weather', 'Daily temperature, rain, radiation, VPD, reference ET and soil moisture.', 'Open-Meteo'],
-    ['sun', 'NASA POWER', 'Photosynthetically active radiation, humidity and root-zone soil wetness.', 'NASA Langley'],
-    ['satellite', 'MODIS', 'NDVI, EVI, GPP, LAI, FPAR, land surface temperature and ET over the pixel.', 'ORNL DAAC'],
-    ['camera', 'PhenoCam Network', '1,095 cameras with daily green curves, ready to fit.', 'Northern Arizona University'],
-    ['tower', 'AmeriFlux', '860 eddy covariance towers on the map, with the nearest ones listed for your site.', 'Berkeley Lab'],
-    ['stack', 'Station archive', 'Every frame from the PhenoAI towers, streamed by date range.', 'Amazon S3'],
+    ['weather', 'ERA5 reanalysis', 'Daily air temperature, precipitation, shortwave radiation, VPD, reference ET₀ and soil moisture.', 'Open-Meteo'],
+    ['sun', 'NASA POWER', 'Daily PAR, solar radiation, relative humidity and root-zone soil wetness.', 'NASA Langley'],
+    ['satellite', 'MODIS', 'NDVI, EVI, GPP, LAI, FPAR, land surface temperature and ET for the site pixel.', 'ORNL DAAC'],
+    ['camera', 'PhenoCam Network', '1,095 camera sites; daily GCC series for 55 regions of interest ready to fit.', 'Northern Arizona University'],
+    ['tower', 'AmeriFlux', '860 eddy covariance towers, with the nearest to your site listed by distance.', 'Berkeley Lab'],
+    ['stack', 'Station archive', 'RGB, IR and NDVI images from the PhenoAI towers, streamed by date range.', 'Amazon S3'],
   ];
   document.querySelector('#data-list').innerHTML = rows.map(([icon, name, what, who]) => `<li>
     <picture><source srcset="${asset(`icons/${icon}.avif`)}" type="image/avif"><img src="${asset(`icons/${icon}.webp`)}" alt="" width="72" height="72" loading="lazy" decoding="async"></picture>

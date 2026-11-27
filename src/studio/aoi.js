@@ -22,7 +22,7 @@ const TOOLS = {
   select: { label: 'Select', icon: 'cursor', key: 'V', hint: 'Click an area to select it. Drag to move, drag a handle to reshape. Delete removes it.' },
   polygon: { label: 'Polygon', icon: 'polygon', key: 'P', hint: 'Click to add corners. Click the first corner, press Enter or double-click to close.' },
   rect: { label: 'Rectangle', icon: 'rectangle', key: 'R', hint: 'Drag a box. Hold Shift for a square.' },
-  brush: { label: 'Paint', icon: 'paint', key: 'B', hint: 'Paint over examples of the chosen class. Several short strokes beat one long one.' },
+  brush: { label: 'Paint', icon: 'paint', key: 'B', hint: 'Paint examples of the chosen class. Short strokes in several parts of the image train better than one long stroke.' },
   erase: { label: 'Erase', icon: 'eraser', key: 'E', hint: 'Drag over strokes to remove them.' },
   pick: { label: 'Pick regions', icon: 'selection', key: 'K', hint: 'Click a numbered region to add it to or take it out of the area.' },
   panel: { label: 'Panel box', icon: 'rectangle', key: 'W', hint: 'Drag a box over the white part of the reference panel.' },
@@ -609,8 +609,8 @@ function segmentTab(host) {
     <ol class="steps-list">
       <li class="${seg ? 'is-done' : ''}"><div><h3>Find the vegetation</h3>
         <div class="seg fill" id="seg-method"><button type="button" aria-pressed="${s.method === 'colour'}" data-v="colour">By colour</button><button type="button" aria-pressed="${s.method === 'trained'}" data-v="trained">Paint examples</button></div>
-        ${s.method === 'colour' ? '<p class="hint">Green pixels by excess green and an Otsu threshold. Quick, and enough when the target is the only green thing in view.</p>' : `
-          <p class="hint">Paint a few patches of each class on the image. A small classifier learns colour and texture, which separates species the colour rule cannot.</p>
+        ${s.method === 'colour' ? '<p class="hint">Excess green (2G − R − B) with an Otsu threshold. Suitable when the target is the only green vegetation in the field of view.</p>' : `
+          <p class="hint">Paint a few patches of each class. A pixel classifier (one-layer neural network) learns colour and texture and separates species that excess green cannot.</p>
           <div class="cls-pick" id="seg-cls">${CLASSES.map((c, i) => `<button type="button" aria-pressed="${s.cls === i}" data-c="${i}"><i style="background:${c.color}"></i><span><b>${c.name}</b><small>${c.long}</small></span><span class="n">${s.strokes.filter((x) => x.cls === i).length}</span></button>`).join('')}</div>
           <label class="field"><span class="sect-title">Brush size<span class="val">${Math.round(s.brush * 400)}</span></span><input class="range" type="range" id="seg-brush" min="0.006" max="0.08" step="0.002" value="${s.brush}"></label>
           <label class="check"><input type="checkbox" id="seg-stable" ${s.stability > 0 ? 'checked' : ''}><span>Keep pixels that stay target in ${Math.round((s.stability || 0.7) * 100)}% of green-season frames<span class="sub">Removes mixed pixels at crown and field edges.</span></span></label>
@@ -801,7 +801,7 @@ export default {
 
     ui.panelApi = u.panel({
       step: 2, total: u.total, title: 'Area of interest',
-      hint: 'Mark what to measure: draw by hand, or segment the vegetation and pick regions.',
+      hint: 'Define the region of interest (ROI): draw it, or segment vegetation and select k-means regions.',
       tabs: [{ id: 'draw', label: 'Draw' }, { id: 'segment', label: 'Segment' }, { id: 'panel', label: 'Panel' }, { id: 'shift', label: 'Shift' }],
       tab,
       back: u.back,

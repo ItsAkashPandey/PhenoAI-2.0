@@ -4,13 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>PhenoAI 2.0 | Phenocam image processing in the browser</title>
-  <meta name="description" content="Turn a season of phenocam images into start, peak and end of season dates. Clean frames, segment the vegetation, fit curves and download everything, in the browser." />
+  <meta name="description" content="Process close-range phenocam images in the browser: image quality filtering, ROI segmentation, vegetation indices, curve fitting and extraction of SOS, POS and EOS." />
   <meta name="theme-color" content="#ffffff" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   <link rel="preload" href="./stations/kvk.avif" as="image" type="image/avif" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="PhenoAI 2.0: phenocam image processing in the browser" />
-  <meta property="og:description" content="From a folder of phenocam images to phenophase dates. Free and open source." />
+  <meta property="og:description" content="Phenocam images to vegetation indices and phenological transition dates. Open source." />
   <meta property="og:image" content="./og.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
 </head>
@@ -19,58 +19,58 @@
     <section class="hero" aria-labelledby="hero-title">
       <div class="wrap hero-grid">
         <div class="hero-copy">
-          <h1 id="hero-title" class="heading-1 hero-title">Turn a season of phenocam images into phenophase dates</h1>
-          <p class="body-lg hero-sub">Clean the frames, mark the vegetation, fit the curve, and download start, peak and end of season. Everything runs in your browser, so the images stay on your computer.</p>
+          <h1 id="hero-title" class="heading-1 hero-title">From phenocam images to phenological dates</h1>
+          <p class="body-lg hero-sub">Filter low-quality images, define the region of interest by drawing or k-means segmentation, extract GCC and NDVI, fit seven curve models including the double logistic, and export SOS, POS and EOS with 95% intervals. Processing runs in the browser; images are not uploaded.</p>
           <div class="hero-cta">
             <a class="btn lg accent" href="./studio/">Open the Studio</a>
             <a class="btn lg plain" href="./studio/?sample=1">Try the sample season</a>
           </div>
           <p class="hero-proof caption">Built on <a class="link" href="https://doi.org/10.1016/j.ecoinf.2025.103134" rel="noopener">PhenoAI</a>, Ecological Informatics 88 (2025). Free and MIT licensed.</p>
         </div>
-        <div class="hero-demo" id="demo" aria-label="Animated preview of the Studio processing a season" role="img"></div>
+        <div class="hero-demo" id="demo" aria-label="Animated preview of the Studio: loading images, drawing the ROI, fitting curves and extracting SOS" role="img"></div>
       </div>
     </section>
 
     <section class="reveal" aria-label="What PhenoAI does">
       <div class="wrap">
-        <p class="reveal-text heading-2" id="reveal-text">Each frame a phenocam takes is one measurement of the canopy. PhenoAI reads the whole season of them and gives back the days the plants woke up, peaked and turned, with the uncertainty on each date.</p>
+        <p class="reveal-text heading-2" id="reveal-text">Each image gives one GCC value for the region of interest. A double logistic fit to the daily 90th percentile series gives the start, peak and end of season, each with a bootstrap 95% interval.</p>
       </div>
     </section>
 
     <section class="mech" id="how" aria-labelledby="mech-title">
       <div class="wrap mech-grid">
         <div class="mech-copy">
-          <h2 id="mech-title" class="heading-3">From pixels to a season curve</h2>
-          <p class="body">The area you mark is cut through every frame of the season. Each frame gives one value, the share of green in that area. A day keeps its 90th percentile, and the days form the curve that gets fitted.</p>
-          <p class="body-sm muted">Drag across the drawing, or let it run.</p>
+          <h2 id="mech-title" class="heading-3">From image pixels to a GCC time series</h2>
+          <p class="body">The ROI is applied to every image in the series. Mean R, G and B inside the ROI give the green chromatic coordinate, GCC = G / (R + G + B). The 90th percentile of each day’s values is kept, and the daily series goes to curve fitting.</p>
+          <p class="body-sm muted">Move the pointer across the drawing to select an image.</p>
           <dl class="mech-read" aria-live="polite">
             <div><dt>Frame</dt><dd id="mr-date">—</dd></div>
             <div><dt>Green chromatic coordinate</dt><dd id="mr-gcc">—</dd></div>
             <div><dt>Stage</dt><dd id="mr-stage">—</dd></div>
           </dl>
         </div>
-        <figure class="mech-fig" id="mech" aria-label="Isometric drawing: a stack of daily frames, the area cut through all of them, and the values falling onto a curve"></figure>
+        <figure class="mech-fig" id="mech" aria-label="Isometric drawing: a stack of daily images, the ROI applied to each, and one GCC value per image on the time series"></figure>
       </div>
       <div class="wrap">
         <ol class="chain" aria-label="The six steps in the Studio">
-          <li><b>Load</b><span>Read file names, image types and capture times, or stream a station archive.</span></li>
-          <li><b>Clean</b><span>Drop dark, blurred, foggy, snowy and overexposed frames.</span></li>
-          <li><b>Area</b><span>Draw the area, or segment vegetation and pick k-means regions. Follow camera shifts.</span></li>
-          <li><b>Extract</b><span>GCC, RCC, ExG, VCI, RGBVI and camera NDVI, raw and panel calibrated.</span></li>
-          <li><b>Fit</b><span>Seven curve models ranked by AICc. Move any parameter by hand.</span></li>
-          <li><b>Phenology</b><span>Every phenophase with intervals, against weather, MODIS and flux data.</span></li>
+          <li><b>Load</b><span>Parse camera, image type (RGB, IR, NDVI) and capture time from file names, or stream a station archive.</span></li>
+          <li><b>Clean</b><span>Remove dark, overexposed, blurred, foggy and snow-covered images.</span></li>
+          <li><b>Area</b><span>Draw the ROI, or segment vegetation and select k-means regions. Track field-of-view shifts.</span></li>
+          <li><b>Extract</b><span>GCC, RCC, ExG, VCI, RGBVI and camera NDVI, raw and white-panel calibrated.</span></li>
+          <li><b>Fit</b><span>Seven curve models ranked by AICc, with editable parameters and standard errors.</span></li>
+          <li><b>Phenology</b><span>SOS, POS, EOS and ten other transition dates with intervals; comparison with weather, MODIS and flux data.</span></li>
         </ol>
       </div>
     </section>
 
     <section class="year" id="year" aria-labelledby="year-title">
       <div class="wrap year-head">
-        <h2 id="year-title" class="heading-3">One field, one year, two crops</h2>
-        <p class="body">KVK Dhanauri grows rice through the monsoon and wheat through winter. The plants below follow the camera’s measured green curve for that year. Drag the hairline to move through it.</p>
+        <h2 id="year-title" class="heading-3">Rice–wheat rotation at KVK Dhanauri, 2025–26</h2>
+        <p class="body">Kharif rice followed by rabi wheat, recorded by one tower camera. Crop colour and height in the 3D field follow the fitted GCC curve, and the stage labels come from the fitted SOS, POS and EOS. Drag the line below to select a date.</p>
       </div>
       <div class="wrap year-grid">
         <div class="year-scene">
-          <canvas id="field" aria-label="Three-dimensional crop field coloured by the measured green curve"></canvas>
+          <canvas id="field" aria-label="3D crop field driven by the fitted GCC curve"></canvas>
           <picture class="year-poster" id="field-poster"><source srcset="./stations/kvk.avif" type="image/avif"><img src="./stations/kvk.webp" alt="The KVK Dhanauri field seen from the camera tower" loading="lazy"></picture>
         </div>
         <div class="year-side">
@@ -84,8 +84,8 @@
     <section class="papers" aria-labelledby="papers-title">
       <div class="wrap papers-grid">
         <div class="papers-copy">
-          <h2 id="papers-title" class="heading-3">Methods from two studies</h2>
-          <p class="body">The Studio follows the processing in two papers from the same group. The first defines the chain: quality filters, a vegetation mask, k-means regions, indices and a double logistic fit. The second tests it on wheat with an infrared camera and compares the dates with PlanetScope and Sentinel-2.</p>
+          <h2 id="papers-title" class="heading-3">Methods from two published studies</h2>
+          <p class="body">The processing follows two papers in Ecological Informatics. Kumar et al. (2025) describe the PhenoAI chain: image quality filters, CNN vegetation segmentation, k-means ROI selection, colour indices and a double logistic fit. Kumar et al. (2026) apply it to wheat with an infrared-enabled PhenoCam, white panel calibration and k = 20 regions, and compare the dates with PlanetScope, Sentinel-2 and field observations.</p>
           <a class="btn ghost" href="./about/#method">Read the method</a>
         </div>
         <div class="collage" id="collage" aria-label="Collage of the two papers and their key figures"></div>
@@ -95,8 +95,8 @@
     <section class="data" aria-labelledby="data-title">
       <div class="wrap data-grid">
         <div class="data-copy">
-          <h2 id="data-title" class="heading-3">Add context from free data services</h2>
-          <p class="body">Once the dates are fitted, put them beside the weather, the satellite record and the fluxes at the same spot. Each source is fetched for the site and the season, nothing to install.</p>
+          <h2 id="data-title" class="heading-3">Weather, satellite and flux data for the same site</h2>
+          <p class="body">After fitting, the phenocam series can be compared with ERA5 and NASA POWER weather, MODIS products and eddy covariance data at the site coordinates. Each source is queried for the date range of the series, and the Studio reports the lagged correlation with the fitted curve.</p>
         </div>
         <ul class="data-list" id="data-list"></ul>
       </div>
@@ -105,7 +105,7 @@
     <section class="stations" aria-labelledby="st-title">
       <div class="wrap st-head">
         <div><h2 id="st-title" class="heading-3">PhenoAI tower stations</h2>
-          <p class="body">Full image archives you can process without downloading anything. Drag the row.</p></div>
+          <p class="body">Tower cameras with complete RGB, IR and NDVI archives. Images stream into the Studio by date range and are not stored on disk.</p></div>
         <a class="btn ghost" href="./explore/">See them on the map</a>
       </div>
       <div class="st-track" id="st-track" tabindex="0" aria-label="Stations, scroll sideways"><div class="st-row" id="st-row"></div></div>
@@ -113,8 +113,8 @@
 
     <section class="cta" aria-labelledby="cta-title">
       <div class="wrap cta-inner">
-        <h2 id="cta-title" class="heading-2">Start with your own folder, or ours</h2>
-        <p class="body-lg">The sample season loads 174 midday frames from a rice and wheat field and runs the whole chain in under a minute.</p>
+        <h2 id="cta-title" class="heading-2">Process your own images or the sample season</h2>
+        <p class="body-lg">The sample season has 174 midday RGB images of a rice–wheat field, June 2025 to May 2026, with the ROI and the white reference panel already marked.</p>
         <div class="hero-cta"><a class="btn lg accent" href="./studio/?sample=1">Open the sample season</a><a class="btn lg ghost" href="./contribute/">Add your camera</a></div>
       </div>
     </section>

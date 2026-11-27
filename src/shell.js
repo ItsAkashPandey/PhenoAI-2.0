@@ -81,7 +81,7 @@ export function mountFooter() {
       <div class="top">
         <div>
           <a class="brand" href="${asset('')}">${LOGO}<span>PhenoAI</span></a>
-          <p class="pitch">Open phenocam processing for field researchers. Runs in the browser, keeps images on your machine.</p>
+          <p class="pitch">Open-source processing of close-range phenocam images: quality filtering, ROI segmentation, vegetation indices, curve fitting and phenological dates.</p>
         </div>
         <div><h2>Use</h2><ul>
           <li><a href="${asset('studio/')}">Studio</a></li>

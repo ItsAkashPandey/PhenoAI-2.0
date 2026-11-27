@@ -79,7 +79,7 @@
               <tr><td>Asymmetric Gaussian (Jönsson &amp; Eklundh 2002)</td><td><code>b + a·exp(−(|t−c|/w)^p)</code>, own w and p per side</td><td>Short, peaked seasons</td></tr>
               <tr><td>Single logistic</td><td><code>b + a·σ(k(t−c))</code></td><td>Records with only green-up or only senescence</td></tr>
               <tr><td>Penalised spline, GAM (Eilers &amp; Marx 1996)</td><td>cubic B-splines, smoothing by GCV</td><td>Several peaks, regrowth after cutting</td></tr>
-              <tr><td>Savitzky–Golay (Chen et al. 2004)</td><td>moving quadratic on a daily grid</td><td>Quick comparison</td></tr>
+              <tr><td>Savitzky–Golay (Chen et al. 2004)</td><td>moving quadratic on a daily grid</td><td>Smoothing without a parametric shape</td></tr>
             </tbody></table></div>
           <p>Parametric models are fitted by bounded Levenberg–Marquardt least squares. Standard errors come from s²(JᵀJ)⁻¹ at the solution, and 95% intervals from the t distribution. In the Fit step you can move each parameter with a slider and refit from that point.</p>
         </section>

@@ -11,10 +11,10 @@ import { esc, I } from '../shell.js';
 
 const FLAGS = [
   ['dark', 'Dark', 'Too little light: dawn, dusk, heavy cloud.'],
-  ['overexposed', 'Overexposed', 'Much of the frame is white.'],
-  ['blurred', 'Blurred', 'Rain or fog on the lens, out of focus.'],
-  ['fog', 'Fog or haze', 'Low contrast and washed-out colour.'],
-  ['snow', 'Snow', 'Bright, colourless ground.'],
+  ['overexposed', 'Overexposed', 'A large share of saturated pixels.'],
+  ['blurred', 'Blurred', 'Low Laplacian variance: water on the lens or lost focus.'],
+  ['fog', 'Fog or haze', 'Low contrast and low colour saturation.'],
+  ['snow', 'Snow', 'Bright, low-saturation pixels over the ground.'],
 ];
 const RULES_DEFAULT = { dark: 45, clipped: 0.25, blurRatio: 0.35, fogRatio: 0.45, snow: 0.3 };
 const RULES_PAPER = { dark: 70, clipped: 0.25, blurRatio: 0.35, fogRatio: 0.45, snow: 0.15 };

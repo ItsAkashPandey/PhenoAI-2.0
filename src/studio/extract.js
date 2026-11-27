@@ -144,11 +144,11 @@ export default {
             }).join('')}</div>`).join('')}</div>
           <div class="sect"><h2 class="sect-title">Value per day</h2>
             <div class="seg fill" id="stat">${[['p90', '90th pct.'], ['mean', 'Mean'], ['median', 'Median']].map(([v, l]) => `<button type="button" aria-pressed="${S.stat === v}" data-v="${v}">${l}</button>`).join('')}</div>
-            <p class="hint">The 90th percentile is the PhenoCam standard and drops frames darkened by passing cloud.</p></div>
+            <p class="hint">The 90th percentile is the PhenoCam standard; it reduces the effect of images darkened by cloud and shadow.</p></div>
           <div class="sect"><h2 class="sect-title">Moving mean</h2>
             <div class="seg fill" id="agg">${[[1, 'Off'], [3, '3 days'], [5, '5 days'], [15, '15 days']].map(([v, l]) => `<button type="button" aria-pressed="${S.agg === v}" data-v="${v}">${l}</button>`).join('')}</div>
             <p class="hint">The wheat study used a 3-day mean before fitting.</p></div>
-          <div class="sect"><h2 class="sect-title">White panel</h2>${panel ? (S.calibrate ? `<p class="note good">Calibrated indices added${clipped ? `. ${clipped} frames skipped, panel clipped` : ''}.</p>` : '<p class="note">Panel marked, calibration off.</p>') : '<p class="note">No panel. Mark one in Area to correct for light.</p>'}</div>`;
+          <div class="sect"><h2 class="sect-title">White panel</h2>${panel ? (S.calibrate ? `<p class="note good">Calibrated indices added${clipped ? `. ${clipped} frames skipped, panel clipped` : ''}.</p>` : '<p class="note">Panel marked, calibration off.</p>') : '<p class="note">No white panel marked. Mark one in Area to correct for changes in illumination.</p>'}</div>`;
         host.querySelector('#roi')?.addEventListener('change', (e) => set('Change area', () => { S.roiId = e.target.value; }));
         host.querySelectorAll('input[name=idx]').forEach((r) => r.addEventListener('change', () => set(`Use ${indexLabel(r.value)}`, () => { S.index = r.value; })));
         host.querySelector('#stat').onclick = (e) => { const b = e.target.closest('button'); if (b && b.dataset.v !== S.stat) set('Change daily value', () => { S.stat = b.dataset.v; }); };

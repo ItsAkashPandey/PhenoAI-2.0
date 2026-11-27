@@ -347,7 +347,7 @@ function folderStage(st) {
   st.innerHTML = `<div class="stage-pad"><div class="drop" id="drop">
       <svg class="ill" viewBox="0 0 88 88" aria-hidden="true"><g fill="none" stroke-linejoin="round"><rect x="14" y="24" width="52" height="40" rx="6" fill="#fff" stroke="#c9cfcc"/><rect x="20" y="18" width="52" height="40" rx="6" fill="#fff" stroke="#b4bbb7"/><rect x="26" y="12" width="52" height="40" rx="6" fill="#eef6f0" stroke="#0f6b3a"/><path d="M30 44c5 0 6-1 8-6s3.5-12 7.5-12 5 7 7.5 12 3 6 9 6h6" stroke="#0f6b3a" stroke-width="2.2" stroke-linecap="round"/></g></svg>
       <h2>Drop an image folder here</h2>
-      <p>Or choose it from your disk. About one minute for 3,000 frames on a laptop.</p>
+      <p>Or choose it from your disk. Images are decoded in a background worker in this tab; nothing is uploaded.</p>
       <div class="acts"><button class="btn lg accent" data-act="folder">${I.folderOpen}Choose a folder</button><button class="btn lg ghost" data-act="sample">Open the sample season</button></div>
     </div></div>`;
   const drop = st.querySelector('#drop');
@@ -484,7 +484,7 @@ function imagesPanel(ui2) {
           <div class="sect"><h2 class="sect-title">Keep images taken between</h2>
             <div class="row2"><label class="field"><span>From hour</span><input class="input mono" id="h0" type="number" min="0" max="23" step="0.5" value="${S.hours[0]}"></label>
             <label class="field"><span>To hour</span><input class="input mono" id="h1" type="number" min="1" max="24" step="0.5" value="${S.hours[1]}"></label></div>
-            <p class="hint">Midday frames have the most stable light. PhenoAI uses 08:00 to 16:00 by default; 10:00 to 14:00 is stricter.</p></div>`;
+            <p class="hint">Midday images have the most stable illumination and sun angle. PhenoAI uses 08:00 to 16:00 by default; 10:00 to 14:00 is stricter.</p></div>`;
         const set = (k, v) => record('Change time window', () => { S.hours[k] = v; S.dirty.measure = true; });
         host.querySelector('#h0').onchange = (e) => { set(0, +e.target.value); ui2.panelApi.redraw(); };
         host.querySelector('#h1').onchange = (e) => { set(1, +e.target.value); ui2.panelApi.redraw(); };
