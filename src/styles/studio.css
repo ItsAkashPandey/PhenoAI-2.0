@@ -326,15 +326,6 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; line-height
 .cls-pick small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
 .cls-pick .n { font: 500 13px var(--mono); color: var(--ink-3); }
 
-/* disclosure that opens smoothly */
-details.more { border-top: 1px solid var(--line); padding-top: 8px; }
-details.more > summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; min-height: 36px; font-size: 14px; font-weight: 500; color: var(--ink-2); }
-details.more > summary::-webkit-details-marker { display: none; }
-details.more > summary::after { content: ''; width: 8px; height: 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform var(--d-ui) var(--ease); }
-details.more[open] > summary::after { transform: rotate(-135deg) translateY(-2px); }
-details.more::details-content { block-size: 0; overflow: hidden; transition: block-size var(--d-ui) var(--ease), content-visibility var(--d-ui) allow-discrete; }
-details.more[open]::details-content { block-size: auto; }
-details.more > div { display: grid; gap: 16px; padding: 8px 0 4px; }
 
 /* free data services */
 .svc-list { display: grid; gap: 8px; }

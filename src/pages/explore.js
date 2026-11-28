@@ -5,6 +5,7 @@ import { mountShell, esc, I, toast, debounce, fetchWithTimeout } from '../shell.
 import { asset } from '../config.js';
 import '../styles/explore.css';
 import { phenocamCameras, phenocamRois, phenocamMirrored, amerifluxSites, stations, PHENOCAM_VEG, phenocamLinks } from '../connectors/sources.js';
+import { archiveWindows } from '../connectors/seasons.js';
 
 mountShell({ page: 'explore/' });
 maplibregl.setWorkerUrl(workerUrl);
@@ -179,12 +180,9 @@ function nearby(site, kind, radius = 30) {
   return pool.filter((x) => x.id !== site.id).map((x) => ({ ...x, d: km(site, x) })).filter((x) => x.d <= radius).sort((a, b) => a.d - b.d).slice(0, 6);
 }
 
-function lastDays(cam, days) {
+function windowsFor(cam, st) {
   const c = state.archive?.cameras.find((x) => x.id === cam);
-  if (!c) return null;
-  const last = `${c.last.slice(0, 4)}-${c.last.slice(5, 7)}-${c.last.slice(8, 10)}`;
-  const from = new Date(Date.parse(last) - days * 864e5).toISOString().slice(0, 10);
-  return { from, to: last };
+  return c ? archiveWindows(c, st, 3) : [];
 }
 
 function open(kind, id, fly) {
@@ -208,10 +206,10 @@ function open(kind, id, fly) {
       <p class="body-sm">${esc(s.about)}</p>
       ${facts([['Ecosystem', esc(s.ecosystem)], ['Since', esc(s.since)], ['Position', `${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}${s.approx ? ', approx.' : ''}`], ['Elevation', s.elev ? `${s.elev} m` : '']])}
       <div class="ex-rois"><h3 class="ex-sub">Cameras</h3>${s.cameras.map((c) => {
-        const r = lastDays(c.id, 30);
+        const wins = windowsFor(c.id, s);
         return `<div class="ex-roi"><span><b>${esc(c.label)}</b><small>${esc(c.types.join(', '))}. Since ${esc(c.since)}.</small></span>
-          <span class="ex-actions">${r ? `<a class="btn sm accent" href="${asset(`studio/?archive=${c.id}&from=${r.from}&to=${r.to}`)}">Process last 30 days</a>` : ''}
-          <a class="btn sm ghost" href="${asset(`studio/?archive=${c.id}`)}">Pick dates</a>${c.archiveOnly ? '' : `<a class="btn sm plain" href="${asset(`studio/?station=${c.id}`)}">Daily GCC</a>`}</span></div>`;
+          <span class="ex-actions">${wins.map((w, i) => `<a class="btn sm ${i ? 'ghost' : 'accent'}" href="${asset(`studio/?archive=${c.id}&from=${w.from}&to=${w.to}`)}" title="${esc(`${w.from} to ${w.to}`)}">${esc(w.label)}${w.partial ? ', so far' : ''}</a>`).join('')}
+          <a class="btn sm plain" href="${asset(`studio/?archive=${c.id}`)}">Other dates</a>${c.archiveOnly ? '' : `<a class="btn sm plain" href="${asset(`studio/?station=${c.id}`)}">Daily GCC</a>`}</span></div>`;
       }).join('')}</div>`;
   } else if (kind === 'phenocam') {
     const links = phenocamLinks(s.id);

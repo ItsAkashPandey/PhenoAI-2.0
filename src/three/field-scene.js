@@ -337,10 +337,13 @@ export function createFieldScene(canvas, { curve, onFrame, reduced = false, star
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    if (!reduced && now > holdUntil) p += dt / yearSeconds;
+    // with reduced motion the season still advances, but the camera holds still and nothing sways
+    if (now > holdUntil) p += dt / yearSeconds;
     uniforms.uTime.value = now / 1000;
-    pointer.sx += (pointer.x - pointer.sx) * 0.04;
-    pointer.sy += (pointer.y - pointer.sy) * 0.04;
+    if (!reduced) {
+      pointer.sx += (pointer.x - pointer.sx) * 0.04;
+      pointer.sy += (pointer.y - pointer.sy) * 0.04;
+    }
     const ang = 0.55 + pointer.sx * 0.1 + (reduced ? 0 : Math.sin(now / 9000) * 0.04);
     camera.position.set(target.x + Math.sin(ang) * 28, 11 - pointer.sy * 1.1, target.z + Math.cos(ang) * 28);
     camera.lookAt(target);
@@ -352,13 +355,12 @@ export function createFieldScene(canvas, { curve, onFrame, reduced = false, star
 
   const api = {
     setProgress(q, hold = 4000) { p = q; holdUntil = performance.now() + hold; if (!running) frame(performance.now()); },
-    start() { if (running || reduced) { if (reduced) frame(performance.now()); return; } running = true; last = performance.now(); raf = requestAnimationFrame(frame); },
+    start() { if (running) return; running = true; last = performance.now(); raf = requestAnimationFrame(frame); },
     stop() { running = false; cancelAnimationFrame(raf); },
     dispose() {
       api.stop(); ro.disconnect(); removeEventListener('pointermove', onMove);
       renderer.dispose(); tuft.dispose(); head.dispose(); leafMat.dispose(); headMat.dispose();
     },
   };
-  if (reduced) { p = peakIdx / (n - 1) - 0.02; frame(performance.now()); }
   return api;
 }

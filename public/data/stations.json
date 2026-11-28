@@ -34,7 +34,11 @@
     ]
    }
   ],
-  "image": "stations/kvk.jpg"
+  "image": "stations/kvk.jpg",
+  "crops": [
+   "rice",
+   "wheat"
+  ]
  },
  {
   "id": "almora",
@@ -112,6 +116,9 @@
     "archiveOnly": true
    }
   ],
-  "image": "stations/iitr.jpg"
+  "image": "stations/iitr.jpg",
+  "crops": [
+   "wheat"
+  ]
  }
 ]

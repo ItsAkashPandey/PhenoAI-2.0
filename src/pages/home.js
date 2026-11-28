@@ -124,7 +124,7 @@ async function heroDemo() {
   const step = (i) => fx.querySelectorAll('.fx-steps span').forEach((el) => { const k = +el.dataset.s; el.classList.toggle('on', k === i); el.classList.toggle('done', k < i); });
   const side = (ttl, lbl, num, btn = 'Continue') => { $('#fx-ttl').textContent = ttl; $('#fx-lbl').textContent = lbl; $('#fx-num').textContent = num; $('#fx-btn').textContent = btn; };
   const at = (el, fx0 = 0.5, fy0 = 0.5) => { const a = fx.getBoundingClientRect(), r = el.getBoundingClientRect(); return [r.left - a.left + r.width * fx0, r.top - a.top + r.height * fy0]; };
-  const move = async (x, y, ms = 900) => { cursor.style.transition = `transform ${ms}ms var(--ease)`; cursor.style.transform = `translate(${x - 3}px, ${y - 3}px)`; await sleep(ms); };
+  const move = async (x, y, ms = 900) => { if (reduced) { await sleep(ms * 0.6); return; } cursor.style.transition = `transform ${ms}ms var(--ease)`; cursor.style.transform = `translate(${x - 3}px, ${y - 3}px)`; await sleep(ms); };
   const click = async () => { cursor.classList.add('press'); await sleep(140); cursor.classList.remove('press'); };
   const press = async () => { const [x, y] = at($('#fx-btn')); await move(x, y, 800); $('#fx-btn').classList.add('press'); await click(); $('#fx-btn').classList.remove('press'); };
   const count = async (el, to, ms) => { const t0 = performance.now(); while (true) { const k = Math.min(1, (performance.now() - t0) / ms); el.textContent = Math.round(to * (1 - (1 - k) ** 3)).toLocaleString('en'); if (k >= 1) break; await sleep(30); } };
@@ -145,9 +145,11 @@ async function heroDemo() {
   };
   // the finished result is shown until the demo scrolls into view, so it is never an empty frame
   final();
-  if (reduced) return;
-  cursor.style.opacity = '';
-  cursor.style.transform = 'translate(80%, 80%)';
+  // with reduced motion the steps still change, but the pointer does not travel across the demo
+  if (!reduced) {
+    cursor.style.opacity = '';
+    cursor.style.transform = 'translate(80%, 80%)';
+  }
   const poly = roi.map(([x, y]) => [x, y]);
   for (;;) {
     await gate();
@@ -388,6 +390,7 @@ async function year() {
   };
   show(progress);
 
+  let dragging = false; // read by the field's first frame, so it must exist before the scene
   let field = null;
   const canvas = document.querySelector('#field');
   try {
@@ -417,7 +420,6 @@ async function year() {
   }
 
   // drag with a velocity spring and rubber band at both ends
-  let dragging = false;
   let vel = 0, lastX = 0, lastT = 0;
   const toP = (clientX) => { const r = scrub.getBoundingClientRect(); return (clientX - r.left - 12) / (r.width - 24); };
   const band = (p) => (p < 0 ? p * 0.3 : p > 1 ? 1 + (p - 1) * 0.3 : p);
@@ -521,84 +523,83 @@ async function stationsRow() {
   row.innerHTML = list.map((s) => `<a class="st-item" href="${asset(`explore/?station=${s.id}`)}" draggable="false">
     <picture><source srcset="${asset(s.image.replace(/\.jpg$/, '.avif'))}" type="image/avif"><img src="${asset(s.image.replace(/\.jpg$/, '.webp'))}" alt="Camera view at ${esc(s.name)}" loading="lazy" decoding="async"></picture>
     <div><b>${esc(s.name)}</b><span>${esc(s.ecosystem)}. ${esc(s.region)}.</span></div></a>`).join('');
-  let x = 0, v = 0, down = null, moved = 0, raf = 0;
-  const min = () => Math.min(0, track.clientWidth - row.scrollWidth - parseFloat(getComputedStyle(track).paddingLeft) * 2);
+  // The row is a native horizontal scroller: touch and trackpads get the browser's own
+  // momentum and edge bounce. The mouse wheel and a mouse drag are mapped onto it, eased.
   const bar = document.querySelector('#st-bar');
   const prev = document.querySelector('#st-prev'), next = document.querySelector('#st-next');
-  const place = () => {
-    row.style.transform = `translateX(${x.toFixed(1)}px)`;
-    const lo = min();
-    const f = lo < 0 ? Math.max(0, Math.min(1, x / lo)) : 1;
-    const view = lo < 0 ? track.clientWidth / (track.clientWidth - lo) : 1;
-    bar.style.transform = `translateX(${(f * (1 - view) * 100) / view}%)`;
+  const max = () => track.scrollWidth - track.clientWidth;
+  const step = () => (row.firstElementChild?.getBoundingClientRect().width || 400) + 16;
+  const sync = () => {
+    const m = max();
+    const view = m > 0 ? track.clientWidth / track.scrollWidth : 1;
     bar.style.width = `${view * 100}%`;
-    track.classList.toggle('more-right', x > lo + 2);
-    track.classList.toggle('more-left', x < -2);
-    prev.disabled = x >= -2;
-    next.disabled = x <= lo + 2;
+    bar.style.transform = `translateX(${m > 0 ? (track.scrollLeft / m) * ((1 - view) / view) * 100 : 0}%)`;
+    prev.disabled = track.scrollLeft <= 2;
+    next.disabled = track.scrollLeft >= m - 2;
   };
-  const settle = () => {
-    cancelAnimationFrame(raf);
-    const step = () => {
-      const lo = min();
-      if (x > 0 || x < lo) { const target = x > 0 ? 0 : lo; v = (v + (target - x) * 0.12) * 0.7; } else v *= 0.94;
-      x += v;
-      place();
-      if (Math.abs(v) > 0.1 || x > 0.5 || x < lo - 0.5) raf = requestAnimationFrame(step);
-      else { x = Math.max(lo, Math.min(0, x)); place(); }
-    };
-    raf = requestAnimationFrame(step);
+  track.addEventListener('scroll', sync, { passive: true });
+  addEventListener('resize', sync);
+  prev.addEventListener('click', () => track.scrollBy({ left: -step(), behavior: reduced ? 'auto' : 'smooth' }));
+  next.addEventListener('click', () => track.scrollBy({ left: step(), behavior: reduced ? 'auto' : 'smooth' }));
+
+  let target = null, raf = 0;
+  const glide = () => {
+    const d = target - track.scrollLeft;
+    if (Math.abs(d) < 0.5) { track.scrollLeft = target; target = null; raf = 0; track.classList.remove('gliding'); return; }
+    track.scrollLeft += d * 0.18;
+    raf = requestAnimationFrame(glide);
   };
+  track.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // sideways trackpad swipe: native
+    const m = max();
+    const from = target ?? track.scrollLeft;
+    const d = e.deltaY * (e.deltaMode === 1 ? 32 : 1);
+    if ((d > 0 && from >= m - 1) || (d < 0 && from <= 1)) return; // at an end the page scrolls on
+    e.preventDefault();
+    target = Math.max(0, Math.min(m, from + d * 1.2));
+    track.classList.add('gliding');
+    if (reduced) { track.scrollLeft = target; target = null; return; }
+    if (!raf) raf = requestAnimationFrame(glide);
+  }, { passive: false });
+
+  // mouse drag with momentum; touch keeps native scrolling
+  let down = null, moved = 0;
   track.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    cancelAnimationFrame(raf);
-    down = { x: e.clientX, start: x, t: performance.now(), last: e.clientX };
-    moved = 0; v = 0;
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    cancelAnimationFrame(raf); raf = 0; target = null;
+    down = { x: e.clientX, left: track.scrollLeft, t: performance.now(), v: 0 };
+    moved = 0;
     track.setPointerCapture(e.pointerId);
-    track.classList.add('drag');
+    track.classList.add('drag', 'gliding');
   });
   track.addEventListener('pointermove', (e) => {
     if (!down) return;
-    const d = e.clientX - down.x;
-    moved = Math.max(moved, Math.abs(d));
-    let nx = down.start + d;
-    const lo = min();
-    if (nx > 0) nx *= 0.35;
-    if (nx < lo) nx = lo + (nx - lo) * 0.35;
+    const dx = e.clientX - down.x;
+    moved = Math.max(moved, Math.abs(dx));
     const now = performance.now();
-    v = 0.7 * v + 0.3 * ((e.clientX - down.last) / Math.max(1, now - down.t)) * 16;
-    down.last = e.clientX; down.t = now;
-    x = nx;
-    place();
+    const before = track.scrollLeft;
+    track.scrollLeft = down.left - dx;
+    down.v = 0.7 * down.v + 0.3 * ((track.scrollLeft - before) / Math.max(1, now - down.t)) * 16;
+    down.t = now;
   });
-  const up = () => { if (!down) return; down = null; track.classList.remove('drag'); settle(); };
+  const up = () => {
+    if (!down) return;
+    let v = down.v;
+    down = null;
+    track.classList.remove('drag');
+    if (reduced) { track.classList.remove('gliding'); return; }
+    const coast = () => {
+      if (Math.abs(v) < 0.4) { track.classList.remove('gliding'); return; }
+      track.scrollLeft += v;
+      v *= 0.93;
+      requestAnimationFrame(coast);
+    };
+    requestAnimationFrame(coast);
+  };
   track.addEventListener('pointerup', up);
   track.addEventListener('pointercancel', up);
   track.addEventListener('click', (e) => { if (moved > 6) { e.preventDefault(); e.stopPropagation(); } }, true);
-  const nudge = (d) => { v = d / 9; settle(); };
-  track.addEventListener('keydown', (e) => {
-    const d = { ArrowRight: -416, ArrowLeft: 416 }[e.key];
-    if (!d) return;
-    e.preventDefault();
-    nudge(d);
-  });
-  prev.addEventListener('click', () => nudge(416));
-  next.addEventListener('click', () => nudge(-416));
-  // a sideways swipe on a trackpad, or the mouse wheel while the row can still move,
-  // scrolls the row; at either end the wheel goes back to scrolling the page
-  track.addEventListener('wheel', (e) => {
-    const lo = min();
-    const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
-    const d = sideways ? e.deltaX : e.deltaY;
-    if (!sideways && ((d > 0 && x <= lo + 1) || (d < 0 && x >= -1))) return;
-    e.preventDefault();
-    cancelAnimationFrame(raf);
-    v = 0;
-    x = Math.max(lo, Math.min(0, x - d * (e.deltaMode === 1 ? 32 : 1)));
-    place();
-  }, { passive: false });
-  addEventListener('resize', () => { x = Math.max(min(), Math.min(0, x)); place(); });
-  place();
+  sync();
 }
 
 heroDemo().catch(() => {});

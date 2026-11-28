@@ -5,6 +5,7 @@ import { record, clearHistory } from './history.js';
 import { parseName, summarise, TYPES } from '../engine/nomenclature.js';
 import { parseTable, dailyColumn } from '../engine/parsers.js';
 import { stations, stationSeries, phenocamSeries, phenocamCameras, phenocamMirrored } from '../connectors/sources.js';
+import { archiveWindows } from '../connectors/seasons.js';
 import { asset } from '../config.js';
 import { toast, esc, I, shake, fetchWithTimeout } from '../shell.js';
 import { TimeChart } from '../charts/timechart.js';
@@ -15,7 +16,7 @@ const IMG_RX = /\.(jpe?g|png|webp)$/i;
 const SAMPLE = { id: 'kvk-p2', station: 'kvk' };
 let loading = null;
 let ui = null;
-let pick = { camera: null, range: 'year', from: '', to: '', per: 'noon', types: ['RGB'] };
+let pick = { camera: null, range: 'w0', from: '', to: '', per: 'noon', types: ['RGB'] };
 let seriesPick = '';
 
 function reset() {
@@ -248,17 +249,18 @@ export function fullUrl(it) {
 const dayStr = (s) => (s ? `${s.slice(0, 4)}-${s.slice(5, 7)}-${s.slice(8, 10)}` : '');
 const monthYear = (s) => new Date(`${dayStr(s)}T00:00:00Z`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-function rangeDates(c) {
+/** A crop season for cropland cameras, a calendar year for forest cameras, or custom dates. */
+function rangeDates(c, st) {
+  const wins = archiveWindows(c, st);
+  const w = pick.range.startsWith('w') ? wins[+pick.range.slice(1)] || wins[0] : null;
+  if (w) return [w.from, w.to];
   const last = dayStr(c.last), first = dayStr(c.first);
-  const back = (d) => { const v = new Date(Date.parse(last) - d * 864e5).toISOString().slice(0, 10); return v < first ? first : v; };
-  if (pick.range === 'month') return [back(30), last];
-  if (pick.range === 'year') return [back(365), last];
-  if (pick.range === 'all') return [first, last];
-  return [pick.from || back(365), pick.to || last];
+  const back = new Date(Date.parse(last) - 365 * 864e5).toISOString().slice(0, 10);
+  return [pick.from || (back < first ? first : back), pick.to || last];
 }
 
-function estimate(c) {
-  const [from, to] = rangeDates(c);
+function estimate(c, st) {
+  const [from, to] = rangeDates(c, st);
   const days = Math.max(0, (Date.parse(to) - Date.parse(from)) / 864e5 + 1);
   const total = Object.values(c.counts).reduce((a, b) => a + b, 0);
   const span = (Date.parse(dayStr(c.last)) - Date.parse(dayStr(c.first))) / 864e5 + 1;
@@ -277,13 +279,15 @@ async function archiveTab(host) {
   pick.camera ||= idx.cameras[0].id;
   const c = idx.cameras.find((x) => x.id === pick.camera);
   const st = list.find((s) => s.id === c.station);
-  const e = estimate(c);
+  const e = estimate(c, st);
+  const wins = archiveWindows(c, st);
+  if (pick.range.startsWith('w') && !wins[+pick.range.slice(1)]) pick.range = wins.length ? 'w0' : 'custom';
   host.innerHTML = `
     <div class="sect"><h2 class="sect-title">Camera</h2>
       <p><b>${esc(st?.name || c.station)}</b>, ${esc(c.label)}<br><span class="muted">${monthYear(c.first)} to ${monthYear(c.last)}</span></p>
       <p class="hint">Pick another station on the right.</p></div>
-    <div class="sect"><h2 class="sect-title">Dates</h2>
-      <div class="seg fill" id="ar-range">${[['month', '30 days'], ['year', '1 year'], ['all', 'All'], ['custom', 'Custom']].map(([v, l]) => `<button type="button" aria-pressed="${pick.range === v}" data-v="${v}">${l}</button>`).join('')}</div>
+    <div class="sect"><h2 class="sect-title">${st?.kind === 'cropland' ? 'Crop season' : 'Year'}</h2>
+      <div class="opt-list" id="ar-range">${[...wins.map((w, i) => [`w${i}`, w.label, `${w.from} to ${w.to}${w.partial ? ', images so far' : ''}`]), ['custom', 'Custom dates', 'Any range inside the archive']].map(([v, l, d]) => `<label class="opt"><input type="radio" name="ar-range" value="${v}" ${pick.range === v ? 'checked' : ''}><span><b>${esc(l)}</b><small>${esc(d)}</small></span></label>`).join('')}</div>
       ${pick.range === 'custom' ? `<div class="row2"><label class="field"><span>From</span><input class="input mono" type="date" id="ar-from" min="${dayStr(c.first)}" max="${dayStr(c.last)}" value="${e.from}"></label><label class="field"><span>To</span><input class="input mono" type="date" id="ar-to" min="${dayStr(c.first)}" max="${dayStr(c.last)}" value="${e.to}"></label></div>` : `<p class="est">${e.from} to ${e.to}</p>`}</div>
     <div class="sect"><h2 class="sect-title">Images per day</h2>
       <div class="seg fill" id="ar-per"><button type="button" aria-pressed="${pick.per === 'noon'}" data-v="noon">One, nearest noon</button><button type="button" aria-pressed="${pick.per === 'all'}" data-v="all">All in ${S.hours[0]}–${S.hours[1]} h</button></div></div>
@@ -291,7 +295,7 @@ async function archiveTab(host) {
       <div class="stack">${Object.entries(c.counts).sort((a, b) => TYPES.indexOf(a[0]) - TYPES.indexOf(b[0])).map(([t, n]) => `<label class="check"><input type="checkbox" value="${t}" ${pick.types.includes(t) ? 'checked' : ''}><span>${t}<span class="sub">${n.toLocaleString('en')} in the archive</span></span></label>`).join('')}</div></div>
     <div class="sect"><p class="est" id="ar-est">About ${e.frames.toLocaleString('en')} images, ${e.mb.toLocaleString('en')} MB streamed. Nothing is saved to disk.</p></div>`;
   setFoot(`<button class="btn lg accent next" id="ar-go">${I.download}Load ${e.frames.toLocaleString('en')} images</button>`);
-  host.querySelector('#ar-range').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { pick.range = b.dataset.v; archiveTab(host); } };
+  host.querySelectorAll('[name=ar-range]').forEach((r) => r.addEventListener('change', () => { pick.range = r.value; archiveTab(host); }));
   host.querySelector('#ar-per').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { pick.per = b.dataset.v; archiveTab(host); } };
   host.querySelector('#ar-from')?.addEventListener('change', (ev) => { pick.from = ev.target.value; archiveTab(host); });
   host.querySelector('#ar-to')?.addEventListener('change', (ev) => { pick.to = ev.target.value; archiveTab(host); });
@@ -301,7 +305,7 @@ async function archiveTab(host) {
   }));
   document.querySelector('#ar-go').onclick = (ev) => {
     if (!pick.types.length) { shake(host.querySelector('.stack')); toast('Tick at least one image type.', { error: true }); return; }
-    const [from, to] = rangeDates(c);
+    const [from, to] = rangeDates(c, st);
     handle(() => loadArchive({ camera: c.id, from, to, perDay: pick.per, types: pick.types }), { then: 1 });
     ev.currentTarget.disabled = true;
   };

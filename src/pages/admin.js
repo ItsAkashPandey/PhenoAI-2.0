@@ -6,6 +6,7 @@ import '../styles/page.css';
 import '../styles/account.css';
 import { backendReady, onUser, isAdmin, allSubmissions, updateSubmission, deleteSubmission, allProfiles, signOut, explain } from '../backend.js';
 import { signInCard } from './signin.js';
+import { asset } from '../config.js';
 
 mountShell({ page: 'admin/' });
 
@@ -22,10 +23,14 @@ if (!backendReady()) {
   onUser(async (u) => {
     if (!u) { signInCard(app, { title: 'Admin sign-in' }); return; }
     if (!(await isAdmin(u.uid))) {
-      app.innerHTML = `<div class="auth-card"><h1 class="heading-4">No admin access</h1>
-        <p class="body">${esc(u.email)} is signed in but is not an administrator. An existing administrator adds this account in the Firebase console: Firestore, collection <code>admins</code>, a document whose ID is</p>
-        <p class="uid"><code id="uid">${esc(u.uid)}</code><button class="btn sm ghost" id="copy">Copy</button></p>
-        <button class="btn ghost" id="out">Sign out</button></div>`;
+      // an ordinary account: nothing to manage here, so point to the person's own account page
+      app.innerHTML = `<div class="auth-card"><h1 class="heading-4">This page is for the site team</h1>
+        <p class="body">You are signed in as ${esc(u.email)}. Your profile and the messages you have sent are on your account page.</p>
+        <a class="btn lg accent block" href="${asset('account/')}">Go to your account</a>
+        <details class="more"><summary>Adding a team member</summary><div>
+          <p class="body-sm">An administrator adds this account in the Firebase console: Firestore, collection <code>admins</code>, a document with this ID.</p>
+          <p class="uid"><code id="uid">${esc(u.uid)}</code><button class="btn sm ghost" id="copy">Copy</button></p></div></details>
+        <button class="btn plain" id="out">Sign out</button></div>`;
       app.querySelector('#copy').onclick = () => navigator.clipboard.writeText(u.uid).then(() => toast('Copied'));
       app.querySelector('#out').onclick = () => signOut();
       return;
