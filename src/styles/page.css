@@ -28,10 +28,10 @@
 
 /* method page ------------------------------------------------------------------- */
 .doc { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 64px; padding-bottom: 128px; align-items: start; }
-.toc { position: sticky; top: 96px; display: grid; gap: 2px; font-size: 14px; }
+.toc { position: sticky; top: 96px; display: grid; gap: 2px; font-size: 14px; scroll-target-group: auto; }
 .toc a { text-decoration: none; color: var(--ink-2); padding: 8px 12px; border-radius: var(--r-lg); min-height: 36px; display: flex; align-items: center; transition: background-color var(--d-fast), color var(--d-fast); }
 .toc a:hover { background: var(--bg-2); color: var(--ink); }
-.toc a[aria-current='true'] { background: var(--bg-3); color: var(--ink); font-weight: 500; }
+.toc a:is(:target-current, .target-current) { background: var(--bg-3); color: var(--ink); font-weight: 500; }
 .prose { max-width: 760px; display: grid; gap: 16px; }
 .prose section { display: grid; gap: 16px; padding-top: 8px; scroll-margin-top: 96px; }
 .prose section + section { margin-top: 48px; }

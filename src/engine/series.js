@@ -34,7 +34,7 @@ export function aggregate(points, { stat = 'p90', window = 1 } = {}) {
   }
   const out = [];
   for (const [key, vals] of [...bins.entries()].sort((a, b) => a[0] - b[0])) {
-    const s = vals.slice().sort((a, b) => a - b);
+    const s = vals.toSorted((a, b) => a - b);
     const v = stat === 'mean' ? s.reduce((a, b) => a + b, 0) / s.length
       : stat === 'median' ? quantile(s, 0.5)
       : stat === 'p75' ? quantile(s, 0.75)

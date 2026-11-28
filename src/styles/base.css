@@ -285,11 +285,17 @@ p, li, dd { text-wrap: pretty; }
 .sheet-menu.open { visibility: visible; opacity: 1; transition: opacity var(--d-ui) var(--ease); }
 .sheet-menu a { font-size: 30px; line-height: 36px; font-weight: 600; letter-spacing: -0.02em; text-decoration: none; padding: 12px 0; border-bottom: 1px solid var(--line); transform: translateY(24px); opacity: 0; transition: transform var(--d-move) var(--ease), opacity var(--d-move) var(--ease); }
 .sheet-menu.open a { transform: none; opacity: 1; }
-.sheet-menu.open a:nth-child(2) { transition-delay: 60ms; }
-.sheet-menu.open a:nth-child(3) { transition-delay: 120ms; }
-.sheet-menu.open a:nth-child(4) { transition-delay: 180ms; }
-.sheet-menu.open a:nth-child(5) { transition-delay: 240ms; }
-.sheet-menu.open a:nth-child(6) { transition-delay: 300ms; }
+@supports (transition-delay: calc(sibling-index() * 1ms)) {
+  .sheet-menu.open a { transition-delay: calc((sibling-index() - 1) * 60ms); }
+}
+@supports not (transition-delay: calc(sibling-index() * 1ms)) {
+  .sheet-menu.open a:nth-child(2) { transition-delay: 60ms; }
+  .sheet-menu.open a:nth-child(3) { transition-delay: 120ms; }
+  .sheet-menu.open a:nth-child(4) { transition-delay: 180ms; }
+  .sheet-menu.open a:nth-child(5) { transition-delay: 240ms; }
+  .sheet-menu.open a:nth-child(6) { transition-delay: 300ms; }
+  .sheet-menu.open a:nth-child(7) { transition-delay: 360ms; }
+}
 .sheet-menu .btn { margin-top: 24px; }
 
 @media (max-width: 860px) {
@@ -355,8 +361,16 @@ details.more::details-content { block-size: 0; overflow: hidden; transition: blo
 details.more[open]::details-content { block-size: auto; }
 details.more > div { display: grid; gap: 16px; padding: 8px 0 4px; }
 
+/* Reduced motion: spatial movement goes, fades and colour changes stay (no global zero-duration rule). */
+@keyframes fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+  html { scroll-behavior: auto; }
+  .skel::after { animation: none; }
+  .shake { animation: none; outline: 2px solid var(--error); outline-offset: 2px; border-radius: var(--r-md); }
+  .toast { animation-name: fade-in; }
+  .toast.leaving { animation: none; opacity: 0; transition: opacity var(--d-fast) linear; }
+  .sheet-menu a { transform: none; }
+  .btn:active, .icon-btn:active { transform: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .nav { background: var(--surface); backdrop-filter: none; }

@@ -27,7 +27,7 @@
           </div>
           <p class="hero-proof caption">Built on <a class="link" href="https://doi.org/10.1016/j.ecoinf.2025.103134" rel="noopener">PhenoAI</a>, Ecological Informatics 88 (2025). Free and MIT licensed.</p>
         </div>
-        <div class="hero-demo" id="demo" aria-label="Animated preview of the Studio: loading images, drawing the ROI, fitting curves and extracting SOS" role="img"></div>
+        <div class="hero-demo" id="demo"></div>
       </div>
     </section>
 
@@ -71,6 +71,7 @@
       <div class="wrap year-grid">
         <div class="year-scene">
           <canvas id="field" aria-label="3D crop field driven by the fitted GCC curve"></canvas>
+          <button class="anim-toggle" type="button" id="field-toggle" aria-label="Pause the season animation" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
           <picture class="year-poster" id="field-poster"><source srcset="./stations/kvk.avif" type="image/avif"><img src="./stations/kvk.webp" alt="The KVK Dhanauri field seen from the camera tower" loading="lazy"></picture>
         </div>
         <div class="year-side">
@@ -108,10 +109,13 @@
           <p class="body">Tower cameras with complete RGB, IR and NDVI archives. Images stream into the Studio by date range and are not stored on disk.</p></div>
         <a class="btn ghost" href="./explore/">See them on the map</a>
       </div>
-      <div class="st-track" id="st-track" tabindex="0" aria-label="Stations, scroll sideways"><div class="st-row" id="st-row"></div></div>
-      <div class="wrap st-foot">
-        <div class="st-progress" aria-hidden="true"><i id="st-bar"></i></div>
-        <div class="st-arrows"><button class="icon-btn" type="button" id="st-prev" aria-label="Previous stations"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4 6 10l6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="icon-btn" type="button" id="st-next" aria-label="More stations"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 4 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+      <div class="st-carousel" role="region" aria-roledescription="carousel" aria-labelledby="st-title">
+        <div class="wrap st-foot">
+          <div class="st-arrows"><button class="icon-btn" type="button" id="st-prev" aria-label="Previous station"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4 6 10l6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="icon-btn" type="button" id="st-next" aria-label="Next station"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 4 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+          <div class="st-markers" id="st-markers" aria-label="Stations"></div>
+        </div>
+        <div class="st-track" id="st-track" tabindex="0" aria-label="Stations, scroll sideways"><div class="st-row" id="st-row"></div></div>
+        <p class="sr" id="st-status" role="status" aria-live="polite"></p>
       </div>
     </section>
 

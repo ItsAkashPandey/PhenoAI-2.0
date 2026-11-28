@@ -142,6 +142,7 @@ body.studio-app { background: var(--bg-2); overflow: hidden; }
 .slide-back { animation: slide-back var(--d-move) var(--ease); }
 @keyframes slide-fwd { from { opacity: 0; transform: translateX(24px); } }
 @keyframes slide-back { from { opacity: 0; transform: translateX(-24px); } }
+@media (prefers-reduced-motion: reduce) { .slide-fwd, .slide-back { animation-name: fade-in; } }
 
 .busy { display: flex; align-items: center; gap: 16px; padding: 24px; max-width: 520px; margin: 14vh auto 0; }
 .busy .orb { flex: none; }

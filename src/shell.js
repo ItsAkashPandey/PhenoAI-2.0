@@ -67,6 +67,18 @@ export function mountShell({ page, dark = false } = {}) {
   return nav;
 }
 
+/** Light dismiss for a modal <dialog>: closedby="any" where supported, a backdrop-click check elsewhere. */
+export function lightDismiss(dialog) {
+  dialog.setAttribute('closedby', 'any');
+  if ('closedBy' in HTMLDialogElement.prototype) return;
+  dialog.addEventListener('click', (e) => {
+    if (e.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (r.top <= e.clientY && e.clientY <= r.bottom && r.left <= e.clientX && e.clientX <= r.right) return;
+    dialog.close();
+  });
+}
+
 /** ?perf on any page shows LCP, CLS and INP as measured in this browser. */
 function perfOverlay() {
   if (!new URLSearchParams(location.search).has('perf') || !('PerformanceObserver' in window)) return;
@@ -227,7 +239,8 @@ export function shake(el) {
   el.classList.remove('shake');
   void el.offsetWidth;
   el.classList.add('shake');
-  el.addEventListener('animationend', () => el.classList.remove('shake'), { once: true });
+  if (el.getAnimations().length) el.addEventListener('animationend', () => el.classList.remove('shake'), { once: true });
+  else setTimeout(() => el.classList.remove('shake'), 600);
 }
 
 export const $ = (s, r = document) => r.querySelector(s);

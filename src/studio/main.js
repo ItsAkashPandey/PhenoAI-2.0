@@ -1,4 +1,4 @@
-import { toast, $, esc, sendForm, LOGO, I, enhance, shake } from '../shell.js';
+import { toast, $, esc, sendForm, LOGO, I, enhance, shake, lightDismiss } from '../shell.js';
 import '../styles/charts.css';
 import '../styles/studio.css';
 import { S, on, emit, setStep } from './state.js';
@@ -96,11 +96,14 @@ dlg.innerHTML = `<form class="sheet-body" method="dialog" novalidate>
   <label class="field"><span>Email, if you want a reply</span><input class="input" name="email" type="email" autocomplete="email" /></label>
   <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn plain" value="cancel">Cancel</button><button class="btn accent" id="fb-send" type="submit">Send feedback</button></div>
 </form>`;
+lightDismiss(dlg);
 document.body.append(dlg);
 let rating = '';
 dlg.querySelector('#fb-rate').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) rating = b.dataset.v; });
 $('#feedback-btn').addEventListener('click', () => { dlg.showModal(); enhance(dlg); });
 dlg.querySelector('form').addEventListener('submit', async (e) => {
+  // Cancel and the close button are value="cancel" submit buttons of method="dialog": let them close it
+  if (e.submitter?.value === 'cancel') return;
   e.preventDefault();
   const f = e.target;
   const msg = f.message.value.trim();

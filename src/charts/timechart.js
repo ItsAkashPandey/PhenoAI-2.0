@@ -63,7 +63,7 @@ export class TimeChart {
     this.zoomDom = null;
     this.listeners = {};
     host.classList.add('tc');
-    host.innerHTML = '';
+    host.replaceChildren();
     this.top = document.createElement('div');
     this.top.className = 'tc-top';
     host.append(this.top);

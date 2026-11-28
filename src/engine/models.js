@@ -9,7 +9,7 @@ import { savgol, dailyGrid, loess } from './series.js';
 const sig = (z) => 1 / (1 + Math.exp(-Math.max(-60, Math.min(60, z))));
 
 export function seeds(x, y) {
-  const sorted = y.slice().sort((a, b) => a - b);
+  const sorted = y.toSorted((a, b) => a - b);
   const lo = quantile(sorted, 0.05);
   const hi = quantile(sorted, 0.95);
   const sm = loess(x, y, Math.max(15, (x[x.length - 1] - x[0]) / 8));

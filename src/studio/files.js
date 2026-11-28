@@ -418,7 +418,7 @@ async function seriesPreview() {
     const pts = kind === 'station' ? await stationSeries(id) : await phenocamSeries(id);
     const host = st.querySelector('#pv');
     if (!host || S.source) return;
-    host.innerHTML = '';
+    host.replaceChildren();
     new TimeChart(host, { height: 320, yLabel: 'GCC, daily 90th percentile', legend: false }).update({ series: [{ id: 'v', label: 'GCC', kind: 'dots', r: 2, color: '#0f6b3a', points: pts, primary: true }] });
   } catch (err) {
     const pv = st.querySelector('#pv');

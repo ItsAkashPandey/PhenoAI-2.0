@@ -1,4 +1,4 @@
-import { mountShell, mountFooter, reducedMotion, esc, LOGO, fetchWithTimeout } from '../shell.js';
+import { mountShell, mountFooter, reducedMotion, esc, LOGO, fetchWithTimeout, lightDismiss } from '../shell.js';
 import { asset } from '../config.js';
 import '../styles/home.css';
 import { dayNumber } from '../engine/series.js';
@@ -19,6 +19,18 @@ const whenVisible = (el, margin = '200px') => new Promise((res) => {
 });
 function watchVisible(el, cb, margin = '0px') {
   new IntersectionObserver(([e]) => cb(e.isIntersecting), { rootMargin: margin }).observe(el);
+}
+
+const ICON_PAUSE = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M11 3v10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const ICON_PLAY = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg>';
+/** A visible pause control for content that moves on its own; the label says what a press does. */
+function pauseButton(btn, what, onChange) {
+  let paused = false;
+  const sync = () => { btn.innerHTML = paused ? ICON_PLAY : ICON_PAUSE; btn.setAttribute('aria-label', `${paused ? 'Play' : 'Pause'} the ${what}`); };
+  btn.hidden = false;
+  btn.addEventListener('click', () => { paused = !paused; sync(); onChange(paused); });
+  sync();
+  return () => paused;
 }
 
 // ---- one sample season shared by every section ----------------------------------------
@@ -86,7 +98,7 @@ async function heroDemo() {
   const marks = s.fits.flatMap(({ fit }) => [['SOS', fit.metrics.sos, '#15803d'], ['POS', fit.metrics.pos, '#0f1211'], ['EOS', fit.metrics.eos, '#c2621a']]).filter(([, t]) => t != null);
   const sos = s.fits[0].fit.metrics.sos;
   const m0 = s.fits[0].fit.metrics;
-  host.innerHTML = `<div class="fx-stage" aria-hidden="true"><div class="fx">
+  host.innerHTML = `<div class="fx-stage" role="img" aria-label="Animated preview of the Studio: loading images, drawing the ROI, fitting curves and extracting SOS"><div class="fx">
     <div class="fx-bar">${LOGO}<b>Rice and wheat, KVK Dhanauri</b><span class="grow"></span><span class="fx-bar-line" style="width:40px"></span></div>
     <div class="fx-steps">${['Load', 'Clean', 'Area', 'Extract', 'Fit', 'Phenology'].map((n, i) => `${i ? '<b></b>' : ''}<span data-s="${i}"><i>${i + 1}</i>${n}</span>`).join('')}</div>
     <div class="fx-body">
@@ -116,6 +128,11 @@ async function heroDemo() {
     <span>Double logistic, R² 0.96</span></div>
   </div>`;
   const fx = host.querySelector('.fx');
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'anim-toggle';
+  host.append(toggle);
+  const isPaused = pauseButton(toggle, 'demo animation', () => {});
   tilt(host);
   const $ = (q) => fx.querySelector(q);
   mountOrb($('#fx-orb'), { size: 28 });
@@ -131,7 +148,7 @@ async function heroDemo() {
 
   let visible = false;
   watchVisible(host, (v) => { visible = v; });
-  const gate = async () => { while (!visible || document.hidden) await sleep(250); };
+  const gate = async () => { while (!visible || document.hidden || isPaused()) await sleep(250); };
 
   const final = () => {
     step(5); scene('fit'); side('Phenology', 'Start of season', fmtDay(sos).replace(/ \d{4}$/, ''), 'Download results');
@@ -405,8 +422,11 @@ async function year() {
       cropAt: (p) => { const m = new Date(tAt(p) * 864e5).getUTCMonth(); return m >= 5 && m <= 9 ? 'rice' : 'wheat'; },
       onFrame: (p) => { if (first) { first = false; document.querySelector('#field-poster').classList.add('gone'); } if (!dragging) show(p); },
     });
-    watchVisible(section, (v) => (v && !document.hidden ? field.start() : field.stop()));
-    document.addEventListener('visibilitychange', () => (document.hidden ? field.stop() : field.start()));
+    let onScreen = false;
+    const isPaused = pauseButton(document.querySelector('#field-toggle'), 'season animation', (p) => (p || !onScreen ? field.stop() : field.start()));
+    const run = () => (onScreen && !document.hidden && !isPaused() ? field.start() : field.stop());
+    watchVisible(section, (v) => { onScreen = v; run(); });
+    document.addEventListener('visibilitychange', run);
   } catch {
     canvas.remove();
     // without WebGL the photo stays and the frames still play
@@ -488,16 +508,15 @@ function collage() {
   const dlg = document.createElement('dialog');
   dlg.className = 'lightbox';
   dlg.setAttribute('aria-label', 'Graphical abstract');
+  lightDismiss(dlg);
   document.body.append(dlg);
   host.addEventListener('click', (e) => {
     const b = e.target.closest('[data-ga]');
     if (!b) return;
     const p = PAPERS.find((x) => x.id === b.dataset.ga);
-    dlg.innerHTML = `<figure>${pic(p.id, '96vw', `Graphical abstract: ${p.title}`, false)}<figcaption><span>${esc(p.au)}, ${p.jr}</span><a href="${p.doi}" rel="noopener">Open the paper</a></figcaption></figure><button class="icon-btn lb-close" type="button" aria-label="Close">${CLOSE}</button>`;
-    dlg.querySelector('.lb-close').onclick = () => dlg.close();
+    dlg.innerHTML = `<figure>${pic(p.id, '96vw', `Graphical abstract: ${p.title}`, false)}<figcaption><span>${esc(p.au)}, ${p.jr}</span><a href="${p.doi}" rel="noopener">Open the paper</a></figcaption></figure><form method="dialog"><button class="icon-btn lb-close" aria-label="Close">${CLOSE}</button></form>`;
     dlg.showModal();
   });
-  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 }
 
 // ---- data services with 3D icons ------------------------------------------------------------------------------
@@ -519,29 +538,67 @@ function dataList() {
 async function stationsRow() {
   const track = document.querySelector('#st-track');
   const row = document.querySelector('#st-row');
-  const list = await getJSON('data/stations.json');
-  row.innerHTML = list.map((s) => `<a class="st-item" href="${asset(`explore/?station=${s.id}`)}" draggable="false">
-    <picture><source srcset="${asset(s.image.replace(/\.jpg$/, '.avif'))}" type="image/avif"><img src="${asset(s.image.replace(/\.jpg$/, '.webp'))}" alt="Camera view at ${esc(s.name)}" loading="lazy" decoding="async"></picture>
-    <div><b>${esc(s.name)}</b><span>${esc(s.ecosystem)}. ${esc(s.region)}.</span></div></a>`).join('');
-  // The row is a native horizontal scroller: touch and trackpads get the browser's own
-  // momentum and edge bounce. The mouse wheel and a mouse drag are mapped onto it, eased.
-  const bar = document.querySelector('#st-bar');
+  const markers = document.querySelector('#st-markers');
+  const status = document.querySelector('#st-status');
   const prev = document.querySelector('#st-prev'), next = document.querySelector('#st-next');
-  const max = () => track.scrollWidth - track.clientWidth;
-  const step = () => (row.firstElementChild?.getBoundingClientRect().width || 400) + 16;
-  const sync = () => {
-    const m = max();
-    const view = m > 0 ? track.clientWidth / track.scrollWidth : 1;
-    bar.style.width = `${view * 100}%`;
-    bar.style.transform = `translateX(${m > 0 ? (track.scrollLeft / m) * ((1 - view) / view) * 100 : 0}%)`;
-    prev.disabled = track.scrollLeft <= 2;
-    next.disabled = track.scrollLeft >= m - 2;
-  };
-  track.addEventListener('scroll', sync, { passive: true });
-  addEventListener('resize', sync);
-  prev.addEventListener('click', () => track.scrollBy({ left: -step(), behavior: reduced ? 'auto' : 'smooth' }));
-  next.addEventListener('click', () => track.scrollBy({ left: step(), behavior: reduced ? 'auto' : 'smooth' }));
+  const list = await getJSON('data/stations.json');
+  row.innerHTML = list.map((s, i) => `<div class="st-slide" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${list.length}">
+    <a class="st-item" href="${asset(`explore/?station=${s.id}`)}" draggable="false">
+    <picture><source srcset="${asset(s.image.replace(/\.jpg$/, '.avif'))}" type="image/avif"><img src="${asset(s.image.replace(/\.jpg$/, '.webp'))}" alt="Camera view at ${esc(s.name)}" loading="lazy" decoding="async"></picture>
+    <div><b>${esc(s.name)}</b><span>${esc(s.ecosystem)}. ${esc(s.region)}.</span></div></a></div>`).join('');
+  markers.innerHTML = list.map((s, i) => `<button type="button" class="st-marker-dot" data-i="${i}" aria-label="${esc(s.name)}"></button>`).join('');
+  const slides = [...row.children];
+  const dots = [...markers.children];
 
+  // The row is a native horizontal scroller (touch and trackpad momentum, snap points).
+  // Controls only start scrolling; state is read back from the scroll position.
+  const max = () => track.scrollWidth - track.clientWidth;
+  const pad = () => parseFloat(getComputedStyle(row).paddingLeft) || 0;
+  const leftOf = (i) => Math.min(max(), Math.max(0, slides[i].offsetLeft - pad()));
+  const nearest = () => {
+    const x = track.scrollLeft;
+    if (x >= max() - 2) return slides.length - 1;
+    let best = 0;
+    slides.forEach((_, i) => { if (Math.abs(leftOf(i) - x) < Math.abs(leftOf(best) - x)) best = i; });
+    return best;
+  };
+  let pending = null, current = -1, settled = -1;
+  const mark = (i) => {
+    if (i === current) return;
+    current = i;
+    dots.forEach((d, k) => d.setAttribute('aria-current', k === i ? 'true' : 'false'));
+  };
+  const go = (i) => {
+    pending = Math.max(0, Math.min(slides.length - 1, i));
+    mark(pending);
+    track.scrollTo({ left: leftOf(pending), behavior: reduced ? 'auto' : 'smooth' });
+  };
+  const settle = () => {
+    pending = null;
+    const i = nearest();
+    mark(i);
+    const atStart = track.scrollLeft <= 2, atEnd = track.scrollLeft >= max() - 2;
+    // keep focus on a control that is still usable when the other end is reached
+    if (atStart && document.activeElement === prev) next.focus();
+    if (atEnd && document.activeElement === next) prev.focus();
+    prev.disabled = atStart;
+    next.disabled = atEnd;
+    if (settled !== -1 && i !== settled) status.textContent = `Station ${i + 1} of ${slides.length}: ${list[i].name}`;
+    settled = i;
+  };
+  let frame = 0;
+  track.addEventListener('scroll', () => {
+    if (pending != null || frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; mark(nearest()); });
+  }, { passive: true });
+  if ('onscrollend' in window) track.addEventListener('scrollend', settle);
+  else { let t = 0; track.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(settle, 120); }, { passive: true }); }
+  prev.addEventListener('click', () => go((pending ?? nearest()) - 1));
+  next.addEventListener('click', () => go((pending ?? nearest()) + 1));
+  markers.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b) go(+b.dataset.i); });
+  addEventListener('resize', settle);
+
+  // the mouse wheel and a mouse drag are mapped onto the same scroller, eased
   let target = null, raf = 0;
   const glide = () => {
     const d = target - track.scrollLeft;
@@ -558,11 +615,9 @@ async function stationsRow() {
     e.preventDefault();
     target = Math.max(0, Math.min(m, from + d * 1.2));
     track.classList.add('gliding');
-    if (reduced) { track.scrollLeft = target; target = null; return; }
+    if (reduced) { track.scrollLeft = target; target = null; track.classList.remove('gliding'); return; }
     if (!raf) raf = requestAnimationFrame(glide);
   }, { passive: false });
-
-  // mouse drag with momentum; touch keeps native scrolling
   let down = null, moved = 0;
   track.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
@@ -599,7 +654,7 @@ async function stationsRow() {
   track.addEventListener('pointerup', up);
   track.addEventListener('pointercancel', up);
   track.addEventListener('click', (e) => { if (moved > 6) { e.preventDefault(); e.stopPropagation(); } }, true);
-  sync();
+  settle();
 }
 
 heroDemo().catch(() => {});

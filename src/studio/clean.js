@@ -136,7 +136,7 @@ export default {
     // a small preview that rides next to the pointer, on the side away from the dots it would cover
     const view = ui.stage.querySelector('.clean-view');
     const peek = ui.stage.querySelector('#peek');
-    const byTime = rgb.slice().sort((a, b) => a.time - b.time);
+    const byTime = rgb.toSorted((a, b) => a.time - b.time);
     const pos = { x: 0, y: 0, tx: 0, ty: 0, raf: 0, shown: false };
     const place = () => {
       pos.raf = 0;

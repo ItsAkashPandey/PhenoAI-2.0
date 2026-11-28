@@ -179,9 +179,9 @@ export default {
       body: (t, host) => {
         if (t === 'daily') {
           const cols = Object.keys(daily[0] || {}).map((k) => [k, k, typeof daily[0][k] === 'number', k === 'n' ? 0 : 4]);
-          host.innerHTML = tableHTML(daily.slice().reverse(), cols);
+          host.innerHTML = tableHTML(daily.toReversed(), cols);
         } else {
-          const rows = S.table.filter((r) => r.roiId === S.roiId).slice().reverse().map((r) => ({ ...r, time: fmt.stamp(r.time) }));
+          const rows = S.table.filter((r) => r.roiId === S.roiId).toReversed().map((r) => ({ ...r, time: fmt.stamp(r.time) }));
           const cols = [['time', 'Time'], ['R', 'R', true, 1], ['G', 'G', true, 1], ['B', 'B', true, 1], ['gcc', 'GCC', true], ['rcc', 'RCC', true], ['exg', 'ExG', true],
             ...(keys.includes('gcc_cal') ? [['gcc_cal', 'GCC cal.', true]] : []), ...(keys.includes('ndvi_cam') ? [['ndvi_cam', 'Camera NDVI', true, 3]] : []), ['flags', 'Flags']];
           host.innerHTML = tableHTML(rows, cols);

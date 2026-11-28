@@ -48,9 +48,21 @@ form.addEventListener('input', (e) => { if (e.target.getAttribute('aria-invalid'
 
 if (location.hash) setTimeout(() => document.querySelector(location.hash)?.scrollIntoView(), 50);
 
-// mark the section being read in the contents list
+// mark the section being read in the contents list: CSS scroll-target-group where supported
+// (mirrored to aria-current for screen readers), an IntersectionObserver elsewhere
 const links = [...document.querySelectorAll('.toc a')];
-const io = new IntersectionObserver((entries) => {
-  for (const e of entries) if (e.isIntersecting) links.forEach((a) => a.setAttribute('aria-current', String(a.getAttribute('href') === `#${e.target.id}`)));
-}, { rootMargin: '-30% 0px -60% 0px' });
-document.querySelectorAll('.prose section[id]').forEach((s) => io.observe(s));
+const mark = (current) => links.forEach((a) => {
+  const on = a === current;
+  a.setAttribute('aria-current', on ? 'true' : 'false');
+  a.classList.toggle('target-current', on);
+});
+if (CSS.supports('scroll-target-group: auto')) {
+  const sync = () => mark(document.querySelector('.toc a:target-current'));
+  sync();
+  addEventListener('scrollend', sync);
+} else {
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) mark(links.find((a) => a.getAttribute('href') === `#${e.target.id}`));
+  }, { rootMargin: '-30% 0px -60% 0px' });
+  document.querySelectorAll('.prose section[id]').forEach((s) => io.observe(s));
+}

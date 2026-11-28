@@ -197,7 +197,7 @@ export function trackShifts(n, fieldAt, { refIndex = 0, minPsr = 5, jump = 1.5 }
  * match was weak (fog, night, a wet lens) take the median of their trusted neighbours.
  */
 export function smoothShifts(shifts, half = 2, minPsr = 6) {
-  const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  const med = (a) => a.toSorted((x, y) => x - y)[a.length >> 1];
   const trusted = shifts.filter((s) => s.psr == null || s.psr >= minPsr);
   const base = trusted.length >= 3 ? trusted : shifts;
   let j = 0;
@@ -224,7 +224,7 @@ export function viewSegments(shifts, { tolerance = 2.5, minRun = 5 } = {}) {
     else merged.push(seg);
   }
   const byId = new Map(shifts.map((s) => [s.id, s]));
-  const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  const med = (a) => a.toSorted((x, y) => x - y)[a.length >> 1];
   for (const m of merged) {
     m.dx = med(m.ids.map((id) => byId.get(id).dx));
     m.dy = med(m.ids.map((id) => byId.get(id).dy));

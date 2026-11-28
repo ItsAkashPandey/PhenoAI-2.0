@@ -70,7 +70,7 @@ export function parseTable(text, name = '') {
   }
   const { rows, comments } = splitCSV(text);
   if (!rows.length) throw new Error('The file has no rows.');
-  const header = rows[0].map((h) => h.replace(/^﻿/, ''));
+  const header = rows[0].map((h) => h.replace(/^\uFEFF/, ''));
   const body = rows.slice(1).filter((r) => r.length >= header.length - 1);
   const lower = header.map((h) => h.toLowerCase());
 
