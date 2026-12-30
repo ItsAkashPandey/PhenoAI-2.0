@@ -1,6 +1,6 @@
 // Every download of the Studio: the workbook, single CSV tables, the project file and figures.
 
-import { S, fmt, vegRois } from './state.js';
+import { S, fmt, vegRois, clock } from './state.js';
 import { MODELS } from '../engine/models.js';
 import { INDEX_DEFS, availableIndices, dailySummary, indexLabel } from '../engine/extract.js';
 import { table, workbook, toCSV, download, fileName } from '../lib/xlsx.js';
@@ -21,7 +21,7 @@ const perImage = () => table('Per image', S.table, [
   { key: 'time', label: 'Date and time', type: 'time' },
   { key: 'file', label: 'File' },
   { key: 'camera', label: 'Camera' },
-  { key: 'flags', label: 'Quality flags' },
+  { key: 'flags', label: 'Quality flags' }, { key: 'odd', label: 'Unusual colour', get: (r) => (r.odd ? 'yes' : '') },
   { key: 'R', label: 'Red', type: 'num2' }, { key: 'G', label: 'Green', type: 'num2' }, { key: 'B', label: 'Blue', type: 'num2' }, { key: 'NIR', label: 'Near infrared', type: 'num2' },
   { key: 'pixels', label: 'Pixels', type: 'int' },
   ...availableIndices(S.table).map((k) => ({ key: k, label: indexLabel(k), type: digits(k) })),
@@ -31,11 +31,11 @@ const perImage = () => table('Per image', S.table, [
 /** The percentiles only mean something when a day has several frames. */
 function daily(full = false) {
   const keys = availableIndices(S.table);
-  const rows = dailySummary(S.table, keys);
+  const rows = dailySummary(S.table, keys, { steady: S.steady });
   const several = rows.some((r) => r.n > 1);
   const stats = !several ? [['mean', '', digits]] : full
     ? [['mean', ', mean', digits], ['std', ', standard deviation', digits], ...[5, 10, 25, 50, 75, 90, 95].map((q) => [q, `, ${q}th percentile`, digits])]
-    : [['90', ', 90th percentile', digits], ['mean', ', mean', digits], ['std', ', standard deviation', digits]];
+    : [['50', ', median', digits], ['90', ', 90th percentile', digits], ['mean', ', mean', digits], ['std', ', standard deviation', digits]];
   return table('Daily indices', rows, [
     { key: 'area', label: 'Area', get: (r) => r.roi },
     { key: 'date', label: 'Date', type: 'date', get: (r) => Date.parse(r.date) / 864e5 },
@@ -49,7 +49,7 @@ const phenophases = () => {
   return table('Phenophases', allPhases(), [
     { key: 'season', label: 'Season' },
     { key: 'model', label: 'Curve', get: (p) => modelName(p.model) },
-    { key: 'edited', label: 'Edited by hand', get: (p) => (p.edited ? 'yes' : '') },
+    { key: 'edited', label: 'Edited', get: (p) => (p.edited ? 'yes' : '') },
     { key: 'sos', label: 'Start of season (SOS)', type: 'date', always: true }, { key: 'sos_low', label: 'SOS, 95% low', type: 'date', get: ci('sos', 0) }, { key: 'sos_high', label: 'SOS, 95% high', type: 'date', get: ci('sos', 1) },
     { key: 'pos', label: 'Peak of season (POS)', type: 'date', always: true, get: (p) => p.peak },
     { key: 'eos', label: 'End of season (EOS)', type: 'date', always: true }, { key: 'eos_low', label: 'EOS, 95% low', type: 'date', get: ci('eos', 0) }, { key: 'eos_high', label: 'EOS, 95% high', type: 'date', get: ci('eos', 1) },
@@ -86,7 +86,7 @@ const curves = () => table('Fitted curves', S.analysis.seasons.flatMap((s, i) =>
 
 const fits = () => table('Model fits', S.analysis.seasons.flatMap((s, si) => Object.values(s.fits).map((f) => ({ s, f, e: S.edits[`${si}|${f.id}`] || f }))), [
   { key: 'season', label: 'Season', get: (r) => r.s.label }, { key: 'model', label: 'Curve', get: (r) => modelName(r.f.id) },
-  { key: 'used', label: 'Used', get: (r) => (r.f.id === (r.s.chosen || r.s.best) ? 'yes' : '') }, { key: 'edited', label: 'Edited by hand', get: (r) => (r.e.edited ? 'yes' : '') },
+  { key: 'used', label: 'Used', get: (r) => (r.f.id === (r.s.chosen || r.s.best) ? 'yes' : '') }, { key: 'edited', label: 'Edited', get: (r) => (r.e.edited ? 'yes' : '') },
   { key: 'n', label: 'Values', type: 'int', get: (r) => r.f.n }, { key: 'df', label: 'Degrees of freedom', type: 'num1', get: (r) => r.f.k },
   { key: 'r2', label: 'R²', type: 'num3', get: (r) => r.e.r2 }, { key: 'rmse', label: 'RMSE', type: 'num5', get: (r) => r.e.rmse }, { key: 'aicc', label: 'AICc', type: 'num1', get: (r) => r.f.aicc }, { key: 'bic', label: 'BIC', type: 'num1', get: (r) => r.f.bic },
   { key: 'parameters', label: 'Parameters', get: (r) => (r.e.params || []).map((v) => +v.toPrecision(6)).join('; ') },
@@ -101,9 +101,17 @@ function drivers() {
     if (!days.has(d)) days.set(d, { d });
     days.get(d)[l.id] = p.v;
   }
+  const seen = layers.filter((l) => l.seen);
+  for (const l of seen) for (const p of l.seen) {
+    const d = Math.floor(p.t);
+    if (!days.has(d)) days.set(d, { d });
+    days.get(d)[`${l.id}-seen`] = p.v;
+    days.get(d)[`${l.id}-clear`] = p.ok === false ? 'no' : 'yes';
+  }
   return table('Drivers', [...days.values()].sort((a, b) => a.d - b.d), [
     { key: 'date', label: 'Date', type: 'date', get: (r) => r.d },
     ...layers.map((l) => ({ key: l.key, label: `${l.group} ${l.name}`, type: 'num3', get: (r) => r[l.id] })),
+    ...seen.flatMap((l) => [{ key: `${l.key}_observed`, label: `${l.group} ${l.name}, as observed`, type: 'num3', get: (r) => r[`${l.id}-seen`] }, { key: `${l.key}_clear`, label: `${l.name}, clear sky`, get: (r) => r[`${l.id}-clear`] }]),
   ]);
 }
 
@@ -121,10 +129,10 @@ function summary() {
       ['Data', [
         ['Series', S.series?.label], ['Index', def ? `${def.long}, ${def.formula}` : ''], ['First value', pts[0]?.t, 'date'], ['Last value', pts.at(-1)?.t, 'date'], ['Values', pts.length],
         ...(images ? [
-          ['Camera', S.camera], ['Images read', S.items.length], ['Images kept', S.items.filter((i) => !i.excluded).length], ['Hours of the day kept', `${S.hours[0]} to ${S.hours[1]}`],
+          ['Camera', S.camera], ['Images read', S.items.length], ['Images kept', S.items.filter((i) => !i.excluded).length], ['Time of day kept', S.hours.map(clock).join(' to ')],
           ['Removed when', Object.entries(S.exclude).filter(([, v]) => v).map(([k]) => removed[k]).join(', ')], ['Areas', vegRois().map((r) => r.name).join('; ')],
           ['Reference panel', YES(S.rois.some((r) => r.kind === 'panel'))], ['Areas follow camera shifts', YES(S.follow && S.shifts)],
-          ['Days per value', S.window], ['Statistic', STATS[S.stat]], ['Moving mean, days', S.agg > 1 ? S.agg : 'off'],
+          ['Images with an unusual colour', S.steady ? 'left out' : 'kept'], ['Days per value', S.window], ['Statistic', STATS[S.stat]], ['Moving mean, days', S.agg > 1 ? S.agg : 'off'],
         ] : []),
       ]],
       ...(ph.length ? [['Seasons', ph.map((p) => [p.season, `SOS ${fmt.date(p.sos)}, peak ${fmt.date(p.peak)}, EOS ${fmt.date(p.eos)}${p.los == null ? '' : `, ${Math.round(p.los)} days`}`])],
@@ -156,7 +164,7 @@ export function exportProject() {
   const iso = (tbl) => tbl.rows.map((r) => Object.fromEntries(tbl.columns.map((c, i) => [c.key, c.type === 'date' && r[i] != null ? fmt.iso(r[i]) : r[i]])));
   download(JSON.stringify({
     software: 'PhenoAI 2.0', created: new Date().toISOString(), name: S.name, site: S.site, source: S.source, camera: S.camera, hours: S.hours, exclude: S.exclude,
-    rois: S.rois.map(({ id, name, kind, polygon, mask }) => ({ id, name, kind, polygon, mask })), follow: S.follow, calibrate: S.calibrate, index: S.index, statistic: S.stat, daysPerValue: S.window, movingMean: S.agg,
+    rois: S.rois.map(({ id, name, kind, polygon, mask }) => ({ id, name, kind, polygon, mask })), follow: S.follow, leaveOutUnusualColour: S.steady, index: S.index, statistic: S.stat, daysPerValue: S.window, movingMean: S.agg,
     series: { label: S.series.label, points: S.series.points.map((p) => [fmt.iso(p.t), p.v]) }, options: S.options, phenophases: iso(phenophases()), fits: iso(fits()),
   }, null, 1), `${base()}.json`, 'application/json');
 }

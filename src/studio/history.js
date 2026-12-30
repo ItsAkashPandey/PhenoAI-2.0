@@ -15,12 +15,11 @@ function snap() {
     rois: JSON.stringify(S.rois, plain),
     manual: JSON.stringify(S.items.filter((i) => i.manual != null).map((i) => [i.id, i.manual])),
     rules: JSON.stringify({ exclude: S.exclude, hours: S.hours, qc: S.qc }),
-    extract: JSON.stringify({ calibrate: S.calibrate, follow: S.follow, index: S.index, stat: S.stat, window: S.window, agg: S.agg, roiId: S.roiId }),
+    extract: JSON.stringify({ steady: S.steady, follow: S.follow, index: S.index, stat: S.stat, window: S.window, agg: S.agg, roiId: S.roiId }),
     options: JSON.stringify(S.options),
     edits: JSON.stringify(S.edits),
     chosen: JSON.stringify(S.analysis?.seasons?.map((s) => s.chosen ?? null) ?? null),
     site: JSON.stringify(S.site),
-    seg: JSON.stringify(S.seg ? { points: S.seg.points, picked: S.seg.picked } : null),
   };
 }
 
@@ -35,7 +34,7 @@ function restore(s) {
   if (s.rules !== now.rules) { Object.assign(S, JSON.parse(s.rules)); S.dirty.measure = true; }
   if (s.extract !== now.extract) {
     const e = JSON.parse(s.extract);
-    const remeasure = e.calibrate !== S.calibrate || e.follow !== S.follow;
+    const remeasure = e.follow !== S.follow;
     Object.assign(S, e);
     if (remeasure) S.dirty.measure = true;
     S.dirty.analyze = true;
@@ -47,7 +46,6 @@ function restore(s) {
     S.analysis.seasons.forEach((x, i) => { x.chosen = c[i] ?? undefined; });
   }
   if (s.site !== now.site) S.site = JSON.parse(s.site);
-  if (s.seg !== now.seg && S.seg) Object.assign(S.seg, JSON.parse(s.seg) || {});
 }
 
 /** Wrap a change so it can be undone. Returns whatever the change returns. */

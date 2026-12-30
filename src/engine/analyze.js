@@ -66,7 +66,8 @@ export function fitSeason({ season, pts }, o, seed = 11) {
       metrics: shiftMetrics(phenometrics(f.gridX, f.gridY, o), season.t0),
     };
   }
-  const best = chooseModel(fits, season.complete);
+  // the double logistic is the standard curve for one season; a record that covers only part of one may need another
+  const best = fits.beck && season.complete ? 'beck' : chooseModel(fits, season.complete);
   if (!best) return null;
   let ci = null;
   if (o.uncertainty) {

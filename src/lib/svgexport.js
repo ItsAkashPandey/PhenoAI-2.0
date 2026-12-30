@@ -45,13 +45,13 @@ export function chartSVG(chart, title = '') {
   copy.brush?.remove();
   for (const n of copy.svg.querySelectorAll('*')) {
     const cs = getComputedStyle(n);
-    n.setAttribute('style', PROPS.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(';') + (n.localName === 'text' ? `;font-family:${FONT}` : ''));
+    n.setAttribute('style', PROPS.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(';') + (n.localName === 'text' ? `;stroke:none;font-family:${FONT}` : ''));
     n.removeAttribute('class');
   }
   const seen = new Set();
   const [key, keyH] = legend(copy.visible().filter((s) => s.legend !== false && s.label && s.points.length && !seen.has(s.label) && seen.add(s.label)), WIDTH - 8);
   const top = PAD + (title ? 28 : 0);
-  const total = top + keyH + HEIGHT + PAD;
+  const total = top + keyH + copy.height() + PAD;
   const root = node('svg', { xmlns: NS, width: WIDTH + 2 * PAD, height: total, viewBox: `0 0 ${WIDTH + 2 * PAD} ${total}` });
   root.append(node('rect', { width: '100%', height: '100%', fill: '#ffffff' }));
   if (title) root.append(node('text', { x: PAD, y: PAD + 14, 'font-family': FONT, 'font-size': 17, 'font-weight': 700, fill: '#121413' }, title));

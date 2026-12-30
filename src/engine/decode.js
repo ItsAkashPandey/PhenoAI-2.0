@@ -50,10 +50,17 @@ export function channelMeans(img, mask) {
   return { r: r / n, g: g / n, b: b / n, n, clip: clip / n, ndvi: ndn > n * 0.2 ? nd / ndn : null };
 }
 
+/**
+ * The archive's cache keeps an image without its cross-origin header when the first visitor to
+ * open it did not ask for one, and the browser then refuses it. The same address with one letter
+ * written as a code is another entry in that cache, so a retry gets the header.
+ */
+const otherName = (url) => url.replace(/\/([A-Za-z])([^/]*)$/, (_, c, rest) => `/%${c.charCodeAt(0).toString(16).toUpperCase()}${rest}`);
+
 async function download(url) {
   for (let attempt = 0; ; attempt++) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(45000) });
+      const res = await fetch(attempt === 1 ? otherName(url) : url, { signal: AbortSignal.timeout(45000) });
       if (res.ok) return await res.blob();
       if (res.status < 500 || attempt >= 2) throw Object.assign(new Error(`The image server answered ${res.status}.`), { final: true });
     } catch (err) {

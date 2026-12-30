@@ -1,14 +1,15 @@
 // Step 1, Load: station archive, your own folder, or a ready time series.
 
-import { S, emit, on, ask, imageWorker, activeItems, fmt, setStep, PALETTE } from './state.js';
+import { S, EXTRACT, emit, on, ask, imageWorker, activeItems, fmt, clock, unclock, setStep, PALETTE } from './state.js';
 import { record, clearHistory } from './history.js';
-import { parseName, summarise, TYPES } from '../engine/nomenclature.js';
+import { parseName, summarise, spreadDay, TYPES } from '../engine/nomenclature.js';
+import { DEFAULTS } from '../engine/analyze.js';
 import { parseTable, dailyColumn } from '../engine/parsers.js';
 import { stations, stationSeries, phenocamSeries, phenocamCameras, phenocamRois, phenocamReady } from '../connectors/sources.js';
 import { archiveWindows } from '../connectors/seasons.js';
 import { COVER, indexSite, matches, parseQuery } from '../connectors/sitesearch.js';
 import { asset } from '../config.js';
-import { toast, esc, I, shake, debounce, fetchWithTimeout } from '../shell.js';
+import { toast, esc, I, shake, debounce, fetchWithTimeout, enhance } from '../shell.js';
 import { TimeChart } from '../charts/timechart.js';
 import { busyHTML, startOrbs, setBusy } from './orb.js';
 import { viewSegments } from '../engine/vision.js';
@@ -22,7 +23,7 @@ const SAMPLE = { id: 'kvk-p2', station: 'kvk' };
 let loading = null; // the read in progress: {label, resolve, byId, failed}
 let nextId = 0; // never reset, so results of an earlier project cannot match a new frame
 let ui = null;
-let pick = { camera: null, range: 'w0', from: '', to: '', per: 'noon', types: ['RGB'] };
+let pick = { camera: null, range: 'w0', from: '', to: '', hours: [9, 16], per: 3, types: ['RGB'] };
 let seriesPick = '';
 
 function reset() {
@@ -32,8 +33,8 @@ function reset() {
   S.items = []; S.rois = []; S.roiId = null; S.refId = null; S.shifts = null; S.views = []; S.measured = null; S.table = [];
   S.series = null; S.seriesTable = null; S.analysis = null; S.edits = {}; S.restoredFit = null; S.camera = null;
   S.site = { name: '', lat: null, lon: null };
-  S.seg = { ...S.seg, stage: 'mark', points: [], picked: [] };
-  S.context = { weather: null, power: null, modis: {}, file: null, layer: null };
+  S.context = { weather: null, power: null, modis: {}, file: null, layers: [] };
+  Object.assign(S, EXTRACT, { options: { ...DEFAULTS } });
   S.dirty = { measure: true, analyze: true };
   imageWorker.postMessage({ type: 'reset', width: 160 });
   clearHistory();
@@ -226,7 +227,7 @@ async function cameraKeys(camera) {
   return keyCache.get(camera);
 }
 
-function selectFrames(doc, { from, to, perDay, types }) {
+function selectFrames(doc, { from, to, hours, perDay, types }) {
   const t0 = Date.parse(from) / 864e5, t1 = Date.parse(to) / 864e5 + 1;
   const frames = [], spare = new Map();
   for (const type of types) {
@@ -235,19 +236,19 @@ function selectFrames(doc, { from, to, perDay, types }) {
       const name = key.split('/').pop();
       const m = parseName(name, key);
       if (m.time == null || m.time < t0 || m.time >= t1) continue;
-      const h = (m.time % 1) * 24;
-      if (h < S.hours[0] || h > S.hours[1]) continue;
+      const hour = (m.time % 1) * 24;
+      if (hour < hours[0] || hour > hours[1]) continue;
       const frame = { name, url: doc.base + key, path: key };
       if (perDay === 'all') { frames.push(frame); continue; }
       const d = Math.floor(m.time);
       if (!byDay.has(d)) byDay.set(d, []);
-      byDay.get(d).push({ off: Math.abs(h - 12), frame });
+      byDay.get(d).push({ hour, frame });
     }
     for (const list of byDay.values()) {
-      const [first, ...rest] = list.sort((a, b) => a.off - b.off).map((x) => x.frame);
-      frames.push(first);
+      const { chosen, rest } = spreadDay(list, perDay, hours);
+      frames.push(...chosen.map((x) => x.frame));
       // IR and NDVI frames pair with the RGB frame taken in the same minute, so only RGB is replaced
-      if (type === 'RGB' && types.length === 1) spare.set(first.path, rest);
+      if (perDay === 1 && type === 'RGB' && types.length === 1) spare.set(chosen[0].frame.path, rest.map((x) => x.frame));
     }
   }
   return { frames, spare };
@@ -267,16 +268,16 @@ async function stationAreas(camera) {
 }
 
 /** Stream frames from the station archive (S3 behind CloudFront) straight into the Studio. */
-export async function loadArchive({ camera, from, to, perDay, types }) {
+export async function loadArchive({ camera, from, to, hours = [9, 16], perDay = 3, types = ['RGB'] }) {
   const idx = await archive();
   const meta = idx.cameras.find((c) => c.id === camera);
   if (!meta) throw new Error(`Camera ${camera} is not in the archive.`);
-  const key = ['archive', camera, from, to >= dayStr(meta.last) ? 'latest' : to, perDay, types.join('+')].join('|');
+  const key = ['archive', camera, from, to >= dayStr(meta.last) ? 'latest' : to, hours.map(clock).join('-'), perDay, types.join('+')].join('|');
   const [doc, list, areas, saved] = await Promise.all([cameraKeys(camera), stations(), stationAreas(camera), savedProject(key)]);
   const st = list.find((x) => x.id === meta.station);
-  if (saved?.hours) S.hours = saved.hours.slice();
-  const { frames, spare } = selectFrames(doc, { from, to, perDay, types });
-  if (!frames.length) throw new Error('No images in that date range and time window.');
+  const { frames, spare } = selectFrames(doc, { from, to, hours, perDay, types });
+  if (!frames.length) throw new Error('No images between those dates and times.');
+  S.hours = hours.slice();
   return quietly(async () => {
     await addImages(frames, `Streaming ${frames.length.toLocaleString('en')} images from the archive`);
     const swapped = await replaceFaulty(spare);
@@ -286,7 +287,7 @@ export async function loadArchive({ camera, from, to, perDay, types }) {
     const place = `${st?.name || camera}${cams > 1 ? `, ${meta.label}` : ''}, `;
     const name = place + monthSpan(S.items[0].time, S.items.at(-1).time);
     if (saved) {
-      sayResumed(key, () => handle(() => loadArchive({ camera, from, to, perDay, types }), { then: 1 }));
+      sayResumed(key, () => handle(() => loadArchive({ camera, from, to, hours, perDay, types }), { then: 1 }));
       const step = await resume(saved);
       // our own name carries the months, and the archive may have grown since
       if (S.name.startsWith(place) && / \d{4}$/.test(S.name)) setName(name);
@@ -296,9 +297,9 @@ export async function loadArchive({ camera, from, to, perDay, types }) {
     S.site = { name: st?.name || camera, lat: st?.lat ?? null, lon: st?.lon ?? null };
     // a forest has one season a year; its small changes must not be cut into several
     S.options.seasonMode = st?.kind === 'cropland' ? 'auto' : 'calendar';
-    S.rois = areas.map((a, i) => ({ id: `r${i + 1}`, name: a.name, kind: 'vegetation', polygon: a.polygon, color: PALETTE[i], version: 1 }));
-    S.roiId = S.rois[0]?.id ?? null;
-    toast(`${S.items.length.toLocaleString('en')} images read${swapped ? `, ${swapped} faulty midday frames replaced by the next one that day` : ''}.`, { ms: 5000 });
+    S.rois = areas.map(({ name, polygon, kind = 'vegetation' }, i) => ({ id: `r${i + 1}`, name, kind, polygon, color: kind === 'panel' ? '#ffffff' : PALETTE[i], version: 1 }));
+    S.roiId = S.rois.find((r) => r.kind !== 'panel')?.id ?? null;
+    toast(`${S.items.length.toLocaleString('en')} images read${swapped ? `, ${swapped} faulty frames replaced by the next one that day` : ''}.`, { ms: 5000 });
     return 1;
   });
 }
@@ -414,9 +415,6 @@ export function fullUrl(it) {
   return it._obj || it.thumb;
 }
 
-/** The best copy of a frame for a worker: the file, its address, or the saved preview. */
-export const pixelSource = (it) => it.file || it.url || it.blob;
-
 // ---- empty state: choose a source ---------------------------------------------------
 const dayStr = (s) => (s ? `${s.slice(0, 4)}-${s.slice(5, 7)}-${s.slice(8, 10)}` : '');
 const monthYear = (s) => new Date(`${dayStr(s)}T00:00:00Z`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -431,59 +429,83 @@ function rangeDates(c, st) {
   return [pick.from || (back < first ? first : back), pick.to || last];
 }
 
-function estimate(c, st) {
+/** The frames the current choices would load, and their size. */
+function planned(c, st, doc) {
   const [from, to] = rangeDates(c, st);
-  const days = Math.max(0, (Date.parse(to) - Date.parse(from)) / 864e5 + 1);
+  const frames = selectFrames(doc, { from, to, hours: pick.hours, perDay: pick.per, types: pick.types }).frames.length;
   const total = Object.values(c.counts).reduce((a, b) => a + b, 0);
-  const span = (Date.parse(dayStr(c.last)) - Date.parse(dayStr(c.first))) / 864e5 + 1;
-  const frames = pick.per === 'noon' ? days * pick.types.length * Math.min(1, total / span / 4) : days * pick.types.reduce((a, t) => a + (c.counts[t] || 0) / span, 0) * ((S.hours[1] - S.hours[0]) / 10);
-  return { frames: Math.round(frames), mb: Math.round((frames * c.bytes) / total / 1e6), from, to };
+  return { frames, mb: Math.round((frames * c.bytes) / total / 1e6), from, to };
+}
+
+const timeFields = ([h0, h1]) => `<div class="row2" id="times"><label class="field"><span>From</span><input class="input mono" type="time" value="${clock(h0)}" required></label><label class="field"><span>To</span><input class="input mono" type="time" value="${clock(h1)}" required></label></div>`;
+
+/** Calls `use` with [from, to] in hours whenever both boxes hold a window that makes sense. */
+function bindTimes(host, use) {
+  const boxes = [...host.querySelectorAll('#times input')];
+  for (const b of boxes) b.addEventListener('change', () => {
+    const [h0, h1] = boxes.map((x) => (x.value ? unclock(x.value) : NaN));
+    const ok = h0 < h1;
+    boxes.forEach((x) => x.toggleAttribute('aria-invalid', !ok));
+    if (ok) use([h0, h1]);
+  });
 }
 
 async function archiveTab(host) {
   host.innerHTML = '<div class="skel" style="height:160px"></div>';
-  let idx, list;
-  try { [idx, list] = await Promise.all([archive(), stations()]); } catch (err) { if (host.isConnected) host.innerHTML = `<p class="note warn">Archive list not available. ${esc(err.message)}</p>`; return; }
+  let idx, list, doc;
+  try {
+    [idx, list] = await Promise.all([archive(), stations()]);
+    if (S.pendingArchive && idx.cameras.some((c) => c.id === S.pendingArchive)) pick.camera = S.pendingArchive;
+    S.pendingArchive = null;
+    pick.camera ||= idx.cameras[0].id;
+    doc = await cameraKeys(pick.camera);
+  } catch (err) { if (host.isConnected) host.innerHTML = `<p class="note warn">Archive list not available. ${esc(err.message)}</p>`; return; }
   // the user may have moved on (sample, another tab) while the list loaded
   if (!host.isConnected || S.source || S.loading) return;
-  if (S.pendingArchive && idx.cameras.some((c) => c.id === S.pendingArchive)) pick.camera = S.pendingArchive;
-  S.pendingArchive = null;
-  pick.camera ||= idx.cameras[0].id;
   const c = idx.cameras.find((x) => x.id === pick.camera);
   const st = list.find((s) => s.id === c.station);
-  const e = estimate(c, st);
   const wins = archiveWindows(c, st);
   if (pick.range.startsWith('w') && !wins[+pick.range.slice(1)]) pick.range = wins.length ? 'w0' : 'custom';
+  const e = planned(c, st, doc);
   host.innerHTML = `
     <div class="sect"><h2 class="sect-title">Camera</h2>
       <p><b>${esc(st?.name || c.station)}</b>, ${esc(c.label)}<br><span class="muted">${monthYear(c.first)} to ${monthYear(c.last)}</span></p>
       <p class="hint">Pick another station on the right.</p></div>
     <div class="sect"><h2 class="sect-title">${st?.kind === 'cropland' ? 'Crop season' : 'Year'}</h2>
       <div class="opt-list" id="ar-range">${[...wins.map((w, i) => [`w${i}`, w.label, `${w.from} to ${w.to}${w.partial ? ', images so far' : ''}`]), ['custom', 'Custom dates', 'Any range inside the archive']].map(([v, l, d]) => `<label class="opt"><input type="radio" name="ar-range" value="${v}" ${pick.range === v ? 'checked' : ''}><span><b>${esc(l)}</b><small>${esc(d)}</small></span></label>`).join('')}</div>
-      ${pick.range === 'custom' ? `<div class="row2"><label class="field"><span>From</span><input class="input mono" type="date" id="ar-from" min="${dayStr(c.first)}" max="${dayStr(c.last)}" value="${e.from}"></label><label class="field"><span>To</span><input class="input mono" type="date" id="ar-to" min="${dayStr(c.first)}" max="${dayStr(c.last)}" value="${e.to}"></label></div>` : `<p class="est">${e.from} to ${e.to}</p>`}</div>
+      ${pick.range === 'custom' ? `<div class="row2"><label class="field"><span>From</span><input class="input mono" type="date" id="ar-from" min="${dayStr(c.first)}" max="${dayStr(c.last)}" value="${e.from}"></label><label class="field"><span>To</span><input class="input mono" type="date" id="ar-to" min="${dayStr(c.first)}" max="${dayStr(c.last)}" value="${e.to}"></label></div>` : ''}</div>
+    <div class="sect"><h2 class="sect-title">Time of day</h2>${timeFields(pick.hours)}</div>
     <div class="sect"><h2 class="sect-title">Images per day</h2>
-      <div class="seg fill" id="ar-per"><button type="button" aria-pressed="${pick.per === 'noon'}" data-v="noon">One, nearest noon</button><button type="button" aria-pressed="${pick.per === 'all'}" data-v="all">All in ${S.hours[0]}–${S.hours[1]} h</button></div></div>
+      <div class="seg fill" id="ar-per">${[[1, 'One'], [3, 'Three'], ['all', 'All']].map(([v, l]) => `<button type="button" aria-pressed="${pick.per === v}" data-v="${v}">${l}</button>`).join('')}</div>
+      <p class="hint">Three, spread over those hours, already give a steady curve. One is quicker but noisier.</p></div>
     <div class="sect"><h2 class="sect-title">Image types</h2>
       <div class="stack">${Object.entries(c.counts).sort((a, b) => TYPES.indexOf(a[0]) - TYPES.indexOf(b[0])).map(([t, n]) => `<label class="check"><input type="checkbox" value="${t}" ${pick.types.includes(t) ? 'checked' : ''}><span>${t}<span class="sub">${n.toLocaleString('en')} in the archive</span></span></label>`).join('')}</div></div>
-    <div class="sect"><p class="est" id="ar-est">About ${e.frames.toLocaleString('en')} images, ${e.mb.toLocaleString('en')} MB the first time. Later visits read them from this browser.</p></div>`;
-  setFoot(`<button class="btn lg accent next" id="ar-go">${I.download}Load ${e.frames.toLocaleString('en')} images</button>`);
+    <div class="sect"><p class="est" id="ar-est"></p></div>`;
+  setFoot(`<button class="btn lg accent next" id="ar-go">${I.download}<span></span></button>`);
+  const go = document.querySelector('#ar-go');
+  const tell = ({ frames, mb }) => {
+    host.querySelector('#ar-est').textContent = frames ? `About ${mb.toLocaleString('en')} MB the first time. Later visits read them from this browser.` : 'No images between those dates and times.';
+    go.querySelector('span').textContent = `Load ${frames.toLocaleString('en')} images`;
+    go.disabled = !frames;
+  };
+  tell(e);
+  enhance(host);
   host.querySelectorAll('[name=ar-range]').forEach((r) => r.addEventListener('change', () => { pick.range = r.value; archiveTab(host); }));
-  host.querySelector('#ar-per').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { pick.per = b.dataset.v; archiveTab(host); } };
+  host.querySelector('#ar-per').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { pick.per = +b.dataset.v || 'all'; archiveTab(host); } };
+  bindTimes(host, (hours) => { pick.hours = hours; tell(planned(c, st, doc)); });
   host.querySelector('#ar-from')?.addEventListener('change', (ev) => { pick.from = ev.target.value; archiveTab(host); });
   host.querySelector('#ar-to')?.addEventListener('change', (ev) => { pick.to = ev.target.value; archiveTab(host); });
   host.querySelectorAll('.stack input').forEach((cb) => cb.addEventListener('change', () => {
     pick.types = [...host.querySelectorAll('.stack input:checked')].map((x) => x.value);
     archiveTab(host);
   }));
-  document.querySelector('#ar-go').onclick = (ev) => {
-    if (!pick.types.length) { shake(host.querySelector('.stack')); toast('Tick at least one image type.', { error: true }); return; }
+  go.onclick = (ev) => {
     const [from, to] = rangeDates(c, st);
-    handle(() => loadArchive({ camera: c.id, from, to, perDay: pick.per, types: pick.types }), { then: 1 });
+    handle(() => loadArchive({ camera: c.id, from, to, hours: pick.hours, perDay: pick.per, types: pick.types }), { then: 1 });
     ev.currentTarget.disabled = true;
   };
 }
 
-/** Saved projects, above the choice of data. */
 /** The last three years of a series, small enough for a list. */
 function spark(points = []) {
   const end = points.at(-1)?.t;
@@ -677,7 +699,7 @@ function hourHistogram(items) {
   const h = new Array(24).fill(0);
   for (const it of items) if (it.time != null) h[Math.floor(((it.time % 1) + 1) % 1 * 24)]++;
   const max = Math.max(1, ...h);
-  return `<div class="hours" role="img" aria-label="Images per hour of day">${h.map((n, i) => `<span class="${i >= S.hours[0] && i < S.hours[1] ? 'in' : ''}" style="--v:${(n / max).toFixed(3)}" title="${i}:00, ${n} images"></span>`).join('')}</div><div class="hours-axis mono"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`;
+  return `<div class="hours" role="img" aria-label="Images per hour of day">${h.map((n, i) => `<span class="${i + 1 > S.hours[0] && i < S.hours[1] ? 'in' : ''}" style="--v:${(n / max).toFixed(3)}" title="${i}:00, ${n} images"></span>`).join('')}</div><div class="hours-axis mono"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`;
 }
 
 function siteFields(host) {
@@ -737,14 +759,13 @@ function imagesPanel(ui2) {
         host.querySelector('#start-over').onclick = startOver;
       } else if (tab === 'hours') {
         host.innerHTML = `
-          <div class="sect"><h2 class="sect-title">Images per hour</h2>${hourHistogram(active)}</div>
-          <div class="sect"><h2 class="sect-title">Keep images taken between</h2>
-            <div class="row2"><label class="field"><span>From hour</span><input class="input mono" id="h0" type="number" min="0" max="23" step="0.5" value="${S.hours[0]}"></label>
-            <label class="field"><span>To hour</span><input class="input mono" id="h1" type="number" min="1" max="24" step="0.5" value="${S.hours[1]}"></label></div>
-            <p class="hint">Midday images have the most stable illumination and sun angle. PhenoAI uses 08:00 to 16:00 by default; 10:00 to 14:00 is stricter.</p></div>`;
-        const set = (k, v) => record('Change time window', () => { S.hours[k] = v; S.dirty.measure = true; });
-        host.querySelector('#h0').onchange = (e) => { set(0, +e.target.value); ui2.panelApi.redraw(); };
-        host.querySelector('#h1').onchange = (e) => { set(1, +e.target.value); ui2.panelApi.redraw(); };
+          <div class="sect"><h2 class="sect-title">Keep images taken between</h2>${timeFields(S.hours)}
+            <p class="hint">Light is steadiest around midday.${S.key?.startsWith('archive|') ? ' Only images from the times you loaded are here. Load again for earlier or later ones.' : ''}</p></div>
+          <div class="sect"><h2 class="sect-title">Images per hour</h2><div id="per-hour">${hourHistogram(active)}</div></div>`;
+        bindTimes(host, (hours) => {
+          record('Change time of day', () => { S.hours = hours; S.dirty.measure = true; });
+          host.querySelector('#per-hour').innerHTML = hourHistogram(active);
+        });
       } else siteFields(host);
     },
   });

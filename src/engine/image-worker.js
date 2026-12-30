@@ -1,9 +1,9 @@
 // Hands frames to a few decoding helpers, keeps the small copies they return and answers
-// measurement, registration and segmentation requests against them.
+// measurement and registration requests against them.
 
-import { rasterPolygon, decodeMask, encodeMask, vegetationMask, kmeansRegions, suggestRegions } from './pixels.js';
+import { rasterPolygon, decodeMask } from './pixels.js';
 import { shiftField, trackShifts } from './vision.js';
-import { decode, channelMeans, readFrame } from './decode.js';
+import { channelMeans, readFrame } from './decode.js';
 import { trim } from '../lib/store.js';
 
 const store = new Map(); // id -> { rgb, w, h, type, ndvi? }
@@ -184,31 +184,6 @@ self.onmessage = async (e) => {
     shifts.clear();
     for (const s of msg.shifts) shifts.set(s.id, { dx: Math.round(s.dx), dy: Math.round(s.dy) });
     self.postMessage({ type: 'set-shifts', token: msg.token });
-    return;
-  }
-
-  if (msg.type === 'segment') {
-    // PhenoAI's two steps: a vegetation mask (Segment Anything clicks, or excess green),
-    // then k-means regions inside it, on a sharper copy of the reference frame.
-    let ref;
-    try {
-      const blob = msg.src instanceof Blob ? msg.src : await (await fetch(msg.src)).blob();
-      ref = await decode(blob, msg.width || 320);
-    } catch (err) {
-      return self.postMessage({ type: 'segmented', token: msg.token, error: `Reference frame not readable: ${err?.message || err}` });
-    }
-    const { w, h } = ref;
-    let mask;
-    if (msg.mask) mask = msg.maskW === w && msg.maskH === h ? msg.mask : resample(msg.mask, msg.maskW, msg.maskH, w, h);
-    else mask = vegetationMask(ref.rgb, w, h).mask;
-    const share = mask.reduce((a, b) => a + b, 0) / (w * h);
-    if (msg.maskOnly) {
-      return self.postMessage({ type: 'segmented', token: msg.token, w, h, share, mask }, [mask.buffer]);
-    }
-    const { labels, clusters } = kmeansRegions(mask, ref.rgb, w, h, msg.k || 5, { colourWeight: msg.colourWeight ?? 0.25 });
-    self.postMessage({
-      type: 'segmented', token: msg.token, w, h, share, labels, clusters, suggested: suggestRegions(clusters, msg.k || 5),
-    }, [labels.buffer]);
     return;
   }
 };

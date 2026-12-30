@@ -35,36 +35,30 @@
               <tr><td>Blurred</td><td>Sharpness (variance of the Laplacian) below 35% of the camera median</td></tr>
               <tr><td>Fog or haze</td><td>Contrast below 45% of the camera median with low saturation, or colour below 65% and sharpness below 45% of the medians together</td></tr>
               <tr><td>Snow</td><td>More than 30% bright, colourless pixels (15% with the paper preset)</td></tr>
-              <tr><td>Time of day</td><td>Outside the chosen hours (default 10:00 to 14:00; PhenoAI uses 08:00 to 16:00)</td></tr>
+              <tr><td>Time of day</td><td>Outside the chosen hours (default 09:00 to 16:00)</td></tr>
             </tbody></table></div>
-          <p>Every threshold can be changed in Clean, Thresholds, and any single frame can be kept or removed by hand. When a station archive is loaded with one image a day and the noon frame is faulty, the next frame of that day is read in its place.</p>
+          <p>Every threshold can be changed in Clean, Thresholds, and any single frame can be kept or removed. A station archive loads three images a day by default, spread over the chosen hours. With one image a day, a faulty noon frame is replaced by the next one of that day.</p>
           <h3>3. Area</h3>
-          <p>Drawn by hand or segmented. See Area of interest below.</p>
+          <p>The part of the image to measure, drawn on one reference frame. See Area of interest below.</p>
           <h3>4. Extract</h3>
           <p>Mean R, G and B inside the area are calculated for each image, then the indices:</p>
           <div class="formula">GCC = G / (R + G + B)<br>RCC = R / (R + G + B)<br>BCC = B / (R + G + B)<br>ExG = 2·GCC − RCC − BCC<br>GRVI = (G − R) / (G + R)<br>VCI = G / (R + B)<br>RGBVI = (G² − B·R) / (G² + B·R)<br>Camera NDVI = (NIR − R) / (NIR + R)</div>
-          <p>NDVI images with a colour bar are converted back to values by matching each pixel to the bar. Daily values are the mean, standard deviation and the 5th, 10th, 25th, 50th, 75th, 90th and 95th percentiles of that day’s images. The series used for fitting is the 90th percentile of every 3 days, as in the PhenoCam products (1-day values can be chosen too), optionally followed by a 3, 5 or 15 day moving mean.</p>
+          <p>NDVI images with a colour bar are converted back to values by matching each pixel to the bar. Daily values are the mean, standard deviation and the 5th, 10th, 25th, 50th, 75th, 90th and 95th percentiles of that day’s images.</p>
+          <p>Leaves change over days, not between two images. So an image is left out when its red or blue share is more than 3.5 robust standard deviations away from the median of the 10 days before and after it. Such jumps come from the sensor, haze or a wrong white balance. The series used for fitting is the median of every 3 days. The mean, the 90th percentile, daily values and a 3, 5 or 15 day moving mean can be chosen instead.</p>
           <h3>5. Seasons and outliers</h3>
           <p>Outliers are removed with a moving median ± 3 MAD (default) or a moving IQR rule. Seasons are split at the low points of a 41-day smoothed curve. A low point counts only if it is at least 20% of the amplitude deep and also deeper than the noise of that record could make by chance, so a hazy or evergreen series is not cut into false seasons, while two crops a year and a November to April season each stay whole. Forest cameras start with calendar years. A custom start date is also available.</p>
           <h3>6. Fit and phenophases</h3>
-          <p>Every model is fitted to each season from several starting points. The curve used is the simplest seasonal model within 2 AICc of the best one; the spline is taken only where it fits clearly better, and the single logistic only for a season that is cut short. Any other model can be chosen by hand. Optional Savitzky–Golay smoothing (15 days, order 2) can be applied before fitting. Uncertainty of SOS, peak and EOS comes from 100 bootstrap refits on the residuals.</p>
+          <p>Every model is fitted to each season from several starting points. The double logistic is shown for every complete season. A season that is cut short gets the simplest model within 2 AICc of the best one. Any other model can be chosen. Optional Savitzky–Golay smoothing (15 days, order 2) can be applied before fitting. Uncertainty of SOS, peak and EOS comes from 100 bootstrap refits on the residuals.</p>
         </section>
 
         <section id="aoi">
           <h2>Area of interest</h2>
-          <h3>Draw</h3>
+          <h3>Drawing</h3>
           <p>Polygons and rectangles, stored relative to the image size so one area fits every frame of a camera. Corners can be dragged, added at edge midpoints, deleted by double-click and nudged with the arrow keys. Every edit can be undone.</p>
-          <h3>Segment, as in PhenoAI</h3>
-          <p>PhenoAI separates the target in two steps: a vegetation mask, then k-means regions inside it (Kumar et al., 2025). The Studio does the same in the browser.</p>
-          <ol>
-            <li><b>Vegetation mask.</b> Click the plants to measure, and anything to leave out such as soil or another species. Segment Anything 2.1 (Hiera tiny) outlines them in the browser, on the graphics card where WebGPU is available. The model is downloaded once. Without it, excess green (2G − R − B) with an Otsu threshold gives the mask. The PhenoAI package uses a trained CNN for this step on large archives.</li>
-            <li><b>k-means regions.</b> The mask is split into k regions from pixel position and, if you choose, colour. PhenoAI uses k = 5 for forest canopies. The wheat study used k = 20 and kept four central regions that held only canopy.</li>
-            <li><b>Pick regions.</b> The Studio suggests the central regions away from the frame edges, about a fifth of k. Click regions on the image to add or remove them, then add them as one area or one area each.</li>
-          </ol>
           <h3>Camera shift</h3>
           <p>Each frame is aligned to the reference frame by phase correlation. A shift counts only if it is clearly better than no shift, and a 5-frame moving median removes single-frame errors. Areas then move with the camera.</p>
           <h3>White panel calibration</h3>
-          <p>Mark the white reference panel. Each colour channel in the area is divided by the same channel on the panel in the same frame before indices are calculated, R<sub>cal</sub> = R<sub>scene</sub> / R<sub>panel</sub>. Frames where the panel is overexposed are skipped.</p>
+          <p>Mark the white reference panel. Each colour channel in the area is divided by the same channel on the panel in the same frame before indices are calculated, R<sub>cal</sub> = R<sub>scene</sub> / R<sub>panel</sub>. The panel must see the same light as the plants, so an image is calibrated only when no more than 2% of the panel is saturated, all its channels are between 60 and 245 of 255, and its brightness relative to the plants is within 35% of the usual ratio. The others had the panel in glare, or in shade while the plants were in sun.</p>
           <div class="formula">GCC<sub>cal</sub> = (G/G<sub>p</sub>) / (R/R<sub>p</sub> + G/G<sub>p</sub> + B/B<sub>p</sub>)</div>
         </section>
 
@@ -107,7 +101,7 @@
             <tbody>
               <tr><td>PhenoCam Network</td><td>Site list, regions of interest and the daily GCC of every published region</td><td>API and data archive, copy updated weekly</td></tr>
               <tr><td>AmeriFlux</td><td>Tower locations and the towers nearest your site; your BASE or FLUXNET files</td><td>API; data download needs a free account</td></tr>
-              <tr><td>MODIS (ORNL DAAC)</td><td>NDVI and EVI (MOD13Q1), GPP (MOD17A2HGF), LAI and FPAR (MCD15A2H), land surface temperature (MOD11A2), evapotranspiration (MOD16A2GF). For the current year MOD17A2H and MOD16A2 stand in for the gap-filled products. Composites flagged as cloud or snow, and LAI from the backup algorithm, are left out.</td><td>Subset web service, 15 to 35 s per answer. Series for the PhenoAI towers are stored with the site.</td></tr>
+              <tr><td>MODIS (ORNL DAAC)</td><td>NDVI and EVI (MOD13Q1 from Terra and MYD13Q1 from Aqua, together one composite every 8 days), GPP (MOD17A2HGF), LAI and FPAR (MCD15A2H), land surface temperature (MOD11A2), evapotranspiration (MOD16A2GF). For the current year MOD17A2H and MOD16A2 stand in for the gap-filled products. Each value is weighted by its own quality flags: cloud, snow, shadow, heavy aerosol and the LAI backup algorithm count for little or nothing. A Whittaker smoother that follows the upper edge of the clear values then joins them into a daily line, because cloud can only lower a vegetation index. The observed values stay on the chart as dots.</td><td>Subset web service, 15 to 35 s per answer. Series for the PhenoAI towers are stored with the site.</td></tr>
               <tr><td>ERA5 (Open-Meteo)</td><td>Daily temperature, rain, radiation, VPD, reference ET, soil moisture; degree days</td><td>API, CC BY 4.0</td></tr>
               <tr><td>NASA POWER</td><td>Daily PAR, solar radiation, humidity, root-zone soil wetness</td><td>API, public domain</td></tr>
               <tr><td>Open-Meteo elevation</td><td>Site elevation from the Copernicus 90 m DEM</td><td>API</td></tr>
@@ -132,7 +126,7 @@
   year    = {2025},
   doi     = {10.1016/j.ecoinf.2025.103134}
 }</pre><button class="btn sm ghost" type="button" id="copy-bib">Copy BibTeX</button></div>
-          <p>For the wheat processing (k-means with k = 20, panel calibration, camera NDVI), also cite Kumar et al. (2026), <a class="link" href="https://doi.org/10.1016/j.ecoinf.2026.103821" rel="noopener">Ecological Informatics 96, 103821</a>.</p>
+          <p>For the wheat processing (panel calibration, camera NDVI), also cite Kumar et al. (2026), <a class="link" href="https://doi.org/10.1016/j.ecoinf.2026.103821" rel="noopener">Ecological Informatics 96, 103821</a>.</p>
           <p>Python package: <a class="link" href="https://github.com/ItsAkashPandey/phenoAI-package" rel="noopener">GitHub</a>, PyPI <code>phenoai-package</code>. Use it for deep-learning segmentation of large archives.</p>
         </section>
 

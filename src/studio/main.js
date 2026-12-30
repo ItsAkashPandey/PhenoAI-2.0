@@ -137,7 +137,7 @@ if (reloaded && openInTab()) handle(() => openProject(openInTab()));
 else if (params.get('sample')) handle(loadSample, { then: 1 });
 else if (params.get('archive')) {
   const camera = params.get('archive');
-  if (params.get('from') && params.get('to')) handle(() => loadArchive({ camera, from: params.get('from'), to: params.get('to'), perDay: 'noon', types: ['RGB'] }), { then: 1 });
+  if (params.get('from') && params.get('to')) handle(() => loadArchive({ camera, from: params.get('from'), to: params.get('to') }), { then: 1 });
   else { S.pendingArchive = camera; emit('rerender'); }
 } else if (params.get('station')) handle(() => loadStation(params.get('station')), { then: 4 });
 else if (params.get('roi')) handle(() => loadPhenocam(params.get('roi'), params.get('lat'), params.get('lon')), { then: 4 });

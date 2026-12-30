@@ -6,7 +6,9 @@ import { analyze } from '../src/engine/analyze.js';
 import { phenometrics } from '../src/engine/phenology.js';
 import { chooseModel } from '../src/engine/models.js';
 import { dayNumber, detectSeasons, screen } from '../src/engine/series.js';
-import { MODIS, blocks, readSubset, toSeries } from '../src/connectors/modis.js';
+import { MODIS, PRODUCTS, blocks, fetchBlock, readSubset, toSeries } from '../src/connectors/modis.js';
+import { spreadDay } from '../src/engine/nomenclature.js';
+import { buildTable, isOdd } from '../src/engine/extract.js';
 import { table, toCSV, workbook } from '../src/lib/xlsx.js';
 
 const noise = (seed) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
@@ -70,19 +72,68 @@ test('a season with a hole in it still gives ordered dates', () => {
 
 test('MODIS requests stay within ten dates, cover the period and never cross a year', () => {
   const a = dayNumber('2025-11-20'), b = dayNumber('2026-03-05');
-  const list = blocks(16, a, b);
+  const list = blocks({ step: 16 }, a, b);
   assert.ok(list.every((x) => x.days.length <= 10));
   assert.ok(list[0].days[0] <= a && list.at(-1).until > b);
   assert.ok(list.every((x) => new Date(x.days[0] * 864e5).getUTCFullYear() === new Date(x.days.at(-1) * 864e5).getUTCFullYear()));
 });
 
-test('MODIS values are scaled, and cloudy composites are left out and counted', () => {
-  const bands = ['250m_16_days_NDVI', '250m_16_days_EVI', '250m_16_days_pixel_reliability'];
-  const day = (d, vals) => bands.map((band, i) => ({ band, calendar_date: d, data: [vals[i]] }));
-  const rows = readSubset({ subset: [...day('2026-01-01', [6500, 3200, 0]), ...day('2026-01-17', [900, 400, 3]), ...day('2026-02-02', [-3000, -3000, -1])] }, bands);
-  const { points, cloudy } = toSeries(MODIS.find((m) => m.id === 'ndvi'), rows);
-  assert.deepEqual(points.map((p) => p.v), [0.65]);
-  assert.equal(cloudy, 1);
+const composite = (product, date, vals) => PRODUCTS[product].bands.map((band, i) => ({ band, calendar_date: date, data: [vals[i]] }));
+
+test('NDVI joins Terra and Aqua, and cloudy composites do not pull the line down', () => {
+  const start = dayNumber('2026-01-01');
+  const truth = (d) => 0.45 + 0.25 * Math.sin((d / 365) * Math.PI);
+  const rows = { MOD13Q1: [], MYD13Q1: [] };
+  for (let d = 0, i = 0; d < 330; d += 8, i++) {
+    const product = i % 2 ? 'MYD13Q1' : 'MOD13Q1';
+    const cloudy = i % 5 === 3;
+    rows[product].push(...composite(product, new Date((start + d) * 864e5).toISOString().slice(0, 10), [Math.round((cloudy ? 0.15 : truth(d)) * 1e4), 3000, cloudy ? 3 : 0, 0, d + 1]));
+  }
+  const parts = Object.entries(rows).map(([p, subset]) => [p, readSubset({ subset }, PRODUCTS[p].bands)]);
+  const { points, seen, cloudy } = toSeries(MODIS.find((m) => m.id === 'ndvi'), parts);
+  assert.equal(seen.length, 42);
+  assert.equal(cloudy, seen.filter((p) => p.ok === false).length);
+  assert.ok(cloudy >= 8);
+  points.forEach((p, i) => i && assert.equal(p.t - points[i - 1].t, 1, 'one value for every day'));
+  for (const p of points) assert.ok(Math.abs(p.v - truth(p.t - start)) < 0.02, `day ${p.t - start}: ${p.v}`);
+});
+
+test('one unreadable MODIS composite costs only itself', async () => {
+  const block = blocks({ step: 16 }, dayNumber('2026-01-01'), dayNumber('2026-05-01'))[0];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const { startDate, endDate } = Object.fromEntries(new URL(url).searchParams);
+    if (startDate <= 'A2026049' && endDate >= 'A2026049') return new Response('No file for modis_date=A2026049', { status: 400 });
+    const days = block.days.filter((d) => { const c = `A2026${String(d - dayNumber('2026-01-01') + 1).padStart(3, '0')}`; return c >= startDate && c <= endDate; });
+    return Response.json({ subset: days.flatMap((d) => composite('MOD13Q1', new Date(d * 864e5).toISOString().slice(0, 10), [5000, 3000, 0, 0, 1])) });
+  };
+  try { assert.equal((await fetchBlock('MOD13Q1', 0, 0, block)).length, 9); } finally { globalThis.fetch = real; }
+});
+
+test('images of a day are spread over the chosen hours, a single one is nearest noon', () => {
+  const day = [8.25, 9.25, 10.25, 11.25, 12.25, 13.25, 14.25, 15.25].map((hour) => ({ hour }));
+  assert.deepEqual(spreadDay(day, 3, [9, 16]).chosen.map((x) => x.hour), [10.25, 12.25, 15.25]);
+  assert.deepEqual(spreadDay(day, 1, [9, 16]).chosen.map((x) => x.hour), [12.25]);
+  assert.equal(spreadDay(day, 1, [14, 16]).chosen[0].hour, 14.25);
+  assert.equal(spreadDay(day.slice(0, 2), 3, [9, 16]).chosen.length, 2);
+});
+
+test('odd colours are marked, and the white panel is used only when it shares the light of the plants', () => {
+  const rnd = noise(3);
+  const items = [], plants = [], panel = [];
+  for (let d = 0; d < 90; d++) {
+    const id = `i${d}`, warm = 1 + 0.12 * Math.sin(d / 9); // the light turns warmer and cooler
+    items.push({ id, name: id, camera: 'c', type: 'RGB', time: 20000 + d + 0.5 });
+    const cast = d === 30, glare = d === 50, shade = d === 60;
+    plants.push({ id, r: 80 * warm, g: 100 + rnd(), b: cast ? 95 : 60, n: 500, clip: 0 });
+    panel.push({ id, r: (shade ? 90 : 200) * warm, g: shade ? 90 : 200, b: shade ? 90 : 200, n: 50, clip: glare ? 0.3 : 0 });
+  }
+  const rows = buildTable(items, { a: plants, p: panel }, [{ id: 'a', name: 'Field', kind: 'vegetation' }, { id: 'p', name: 'Panel', kind: 'panel' }]);
+  assert.deepEqual(rows.flatMap((r, i) => (isOdd(r, 'gcc') ? [i] : [])), [30]);
+  assert.equal(rows[50].gcc_cal, undefined, 'a panel in glare has no colour to offer');
+  assert.equal(rows[60].gcc_cal, undefined, 'a panel in shade sees another light');
+  const spread = (k) => { const v = rows.filter((r) => r[k] != null && !isOdd(r, k)).map((r) => r[k]); return Math.max(...v) - Math.min(...v); };
+  assert.ok(spread('gcc') > 0.02 && spread('gcc_cal') < 0.004, `raw ${spread('gcc')}, calibrated ${spread('gcc_cal')}`);
 });
 
 test('the workbook is a valid zip with real numbers, and CSV cells are escaped', async () => {

@@ -68,3 +68,19 @@ export function pairCaptures(items, tolMinutes = 3) {
   }
   return captures;
 }
+
+/**
+ * `n` captures of one day spread evenly over the hours [from, to]: the one nearest the middle of
+ * each part. A single capture is the one nearest noon. list: [{hour}]. The rest come nearest first.
+ */
+export function spreadDay(list, n, [h0, h1]) {
+  const goals = n === 1 ? [Math.min(h1, Math.max(h0, 12))] : Array.from({ length: n }, (_, i) => h0 + ((i + 0.5) / n) * (h1 - h0));
+  const left = list.slice();
+  const chosen = [];
+  for (const goal of goals) {
+    if (!left.length) break;
+    left.sort((a, b) => Math.abs(a.hour - goal) - Math.abs(b.hour - goal));
+    chosen.push(left.shift());
+  }
+  return { chosen: chosen.sort((a, b) => a.hour - b.hour), rest: left };
+}

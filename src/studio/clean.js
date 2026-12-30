@@ -1,7 +1,7 @@
 // Step 2, Clean: flag dark, overexposed, blurred, foggy and snowy frames and let
 // the user keep or remove any single image.
 
-import { S, emit, activeItems, fmt } from './state.js';
+import { S, emit, activeItems, fmt, clock, chartHeight } from './state.js';
 import { record } from './history.js';
 import { applyCleaning, RULES_DEFAULT, RULES_PAPER } from './cleaning.js';
 import { TimeChart } from '../charts/timechart.js';
@@ -25,7 +25,7 @@ let preview = null;
 function tile(it) {
   return `<button class="thumb ${it.excluded ? 'excluded' : ''}" type="button" data-id="${it.id}" aria-pressed="${!it.excluded}" aria-label="${it.excluded ? 'Keep' : 'Remove'} image from ${fmt.stamp(it.time)}">
     <img src="${thumbUrl(it)}" alt="" loading="lazy" decoding="async">
-    <span class="tags">${(it.flags || []).map((f) => `<span class="tag">${FLAG_NAME[f]}</span>`).join('')}${it.manual != null ? '<span class="tag">by hand</span>' : ''}</span>
+    <span class="tags">${(it.flags || []).map((f) => `<span class="tag">${FLAG_NAME[f]}</span>`).join('')}</span>
     <span class="state">${it.excluded ? I.x : I.check}</span>
     <span class="cap">${fmt.stamp(it.time)}</span></button>`;
 }
@@ -66,7 +66,7 @@ export default {
             <div class="stats"><div class="stat"><span>Kept</span><b>${fmt.int(kept.length)}</b></div><div class="stat"><span>Removed</span><b>${fmt.int(items.length - kept.length)}</b></div></div>
             <div class="sect"><h2 class="sect-title">Remove frames that are</h2>
               <div class="opt-list">${FLAGS.map(([k, label, why]) => `<label class="opt"><input class="switch" type="checkbox" data-f="${k}" ${S.exclude[k] ? 'checked' : ''}><span><b>${label}</b><small>${why}</small></span><span class="n">${count(k)}</span></label>`).join('')}</div></div>
-            <p class="hint">${fmt.int(items.filter((i) => i.outside).length)} frames outside ${S.hours[0]}:00 to ${S.hours[1]}:00 are left out. Change the hours in Load. Click any image below to keep or remove it.</p>`;
+            <p class="hint">${fmt.int(items.filter((i) => i.outside).length)} frames outside ${clock(S.hours[0])} to ${clock(S.hours[1])} are left out. Change the times in Load.</p>`;
           host.querySelectorAll('[data-f]').forEach((cb) => cb.addEventListener('change', () => {
             record(`${cb.checked ? 'Remove' : 'Keep'} frames: ${FLAG_NAME[cb.dataset.f]}`, () => { S.exclude[cb.dataset.f] = cb.checked; });
             emit('rerender');
@@ -103,13 +103,13 @@ export default {
 
     const rgb = items.filter((i) => i.whole && (i.type === 'RGB' || i.type === 'Color') && !i.outside);
     ui.stage.innerHTML = `<div class="stage-pad">
-      <div class="sheet"><div class="sheet-top"><h2>Greenness of every frame</h2><span class="caption">Whole-image GCC. Removed frames are red rings. Hover a dot to see the frame, drag to zoom.</span></div>
+      <div class="sheet"><div class="sheet-top"><h2>Greenness of every frame</h2><span class="caption">Hover a dot to see the image. Drag to zoom.</span></div>
         <div class="clean-view"><div id="qc-chart"></div><figure class="peek" id="peek" hidden><img alt=""><figcaption class="mono"></figcaption></figure></div></div>
     </div>`;
-    const ch = new TimeChart(ui.stage.querySelector('#qc-chart'), { height: 360, yLabel: 'GCC, whole image' });
+    const ch = new TimeChart(ui.stage.querySelector('#qc-chart'), { height: chartHeight(), yLabel: 'GCC, whole image' });
     ch.update({ series: [
-      { id: 'kept', label: 'Kept', kind: 'dots', r: 2.6, color: '#0f6b3a', opacity: 0.85, points: rgb.filter((i) => !i.excluded).map((i) => ({ t: i.time, v: gccOf(i), id: i.id })), primary: true },
-      { id: 'out', label: 'Removed', kind: 'dots', r: 3, hollow: true, edge: true, color: '#c2410c', points: rgb.filter((i) => i.excluded).map((i) => ({ t: i.time, v: gccOf(i), id: i.id })) },
+      { id: 'kept', label: 'Kept', kind: 'dots', r: 3.6, color: '#2f8a54', opacity: 0.85, points: rgb.filter((i) => !i.excluded).map((i) => ({ t: i.time, v: gccOf(i), id: i.id })), primary: true },
+      { id: 'out', label: 'Removed', kind: 'dots', r: 3.6, hollow: true, edge: true, color: '#c2410c', points: rgb.filter((i) => i.excluded).map((i) => ({ t: i.time, v: gccOf(i), id: i.id })) },
     ] });
     // a small preview that rides next to the pointer, on the side away from the dots it would cover
     const view = ui.stage.querySelector('.clean-view');

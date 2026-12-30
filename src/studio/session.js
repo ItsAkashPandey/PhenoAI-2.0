@@ -9,7 +9,7 @@ import { debounce } from '../shell.js';
 
 const KEEP = 12;
 const TAB = 'phenoai-open'; // the project open in this tab, for reloads
-const FIELDS = ['name', 'source', 'camera', 'hours', 'exclude', 'qc', 'follow', 'calibrate', 'index', 'roiId', 'stat', 'window', 'agg', 'options', 'edits', 'gddBase', 'modisPick'];
+const FIELDS = ['name', 'source', 'camera', 'hours', 'exclude', 'qc', 'follow', 'steady', 'index', 'roiId', 'stat', 'window', 'agg', 'options', 'edits', 'gddBase', 'modisPick'];
 const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v, plain)));
 
 function snapshot() {
@@ -21,7 +21,7 @@ function snapshot() {
     fitKey: S.analysis?._key ?? null, chosen: S.analysis?.seasons.map((s) => s.chosen ?? null) ?? null,
     series: S.source === 'series' ? copy(S.series) : null,
     seriesTable: S.source === 'series' ? S.seriesTable : null,
-    context: { ...S.context, file: null }, // logger files can be large; they are added again by hand
+    context: { ...S.context, file: null }, // logger files can be large; they are chosen again
     ref: pathOf.get(S.refId) ?? null,
     shifts: S.shifts?.map(({ id, ...s }) => ({ ...s, path: pathOf.get(id) })) ?? null,
     items: S.items.map(({ name, path, url, key, camera, type, time, timeSource, pattern, manual }) => ({ name, path, url, key, camera, type, time, timeSource, pattern, manual: manual ?? null })),
@@ -58,7 +58,11 @@ export function applySaved(v) {
   for (const k of FIELDS) if (v[k] !== undefined && k !== 'source') S[k] = copy(v[k]);
   S.site = copy(v.site);
   S.rois = copy(v.rois) || [];
-  if (v.context) S.context = v.context;
+  if (v.context) {
+    // projects saved before several drivers could be shown at once hold one, and satellite data in another form
+    const { layer, layers = layer ? [layer] : [], modis = {}, ...rest } = v.context;
+    S.context = { ...rest, layers, modis: Object.fromEntries(Object.entries(modis).filter(([, m]) => m.points)) };
+  }
   const byPath = new Map(S.items.map((i) => [i.path, i]));
   for (const it of v.items || []) { const now = byPath.get(it.path); if (now) now.manual = it.manual; }
   S.refId = byPath.get(v.ref)?.id ?? S.refId;

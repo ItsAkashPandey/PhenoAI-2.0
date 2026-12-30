@@ -12,12 +12,12 @@ Browser version of [PhenoAI](https://github.com/ItsAkashPandey/phenoAI-package)
 
 | Step | What happens |
 |---|---|
-| Load | Stream a PhenoAI station archive by date range, drop a folder of your own frames, or open a daily series. Camera, image type (RGB, IR, NDVI, Color) and capture time come from the file name, EXIF as a fallback; frames from one capture are paired. |
-| Clean | Frames with a colour fault and dark, overexposed, blurred, foggy or snowy frames flagged against the camera's own medians, or with the PhenoAI paper thresholds. Any frame can be kept or removed by hand. |
-| Area | Rectangles and polygons with handles, or segmentation in two steps: click the plants to include and the background or other species to exclude, and Segment Anything 2.1 (Hiera tiny, run in the browser with transformers.js on WebGPU or WebAssembly) outlines them; excess green with Otsu is the fallback. The mask is then split into k-means regions (k = 5 for forest, 20 for crops) and the central ones are suggested. White panel. Camera shifts are found by phase correlation between neighbouring frames and checked against the reference with a swipe or flicker view. |
-| Extract | GCC, RCC, BCC, ExG, GRVI, VCI, RGBVI, camera NDVI and decoded NDVI, raw and panel calibrated; daily 5th to 95th percentiles; optional 3, 5 or 15 day moving mean; Excel and CSV. |
-| Fit | Seven models compared by AICc, automatic seasons for double cropping and cross-year seasons, parameter sliders with standard errors and intervals, residuals. |
-| Phenology | Every phenophase with bootstrap intervals; ERA5, NASA POWER and MODIS (NDVI, EVI, GPP, LAI, FPAR, LST, ET) beside the curve with lag correlation; nearest AmeriFlux and PhenoCam sites. |
+| Load | Stream a PhenoAI station archive by date range, drop a folder of your own frames, or open a daily series. The time of day and the number of images per day are free to choose. Camera, image type (RGB, IR, NDVI, Color) and capture time come from the file name, EXIF as a fallback; frames from one capture are paired. |
+| Clean | Frames with a colour fault and dark, overexposed, blurred, foggy or snowy frames flagged against the camera's own medians, or with the PhenoAI paper thresholds. Any frame can be kept or removed. |
+| Area | Rectangles and polygons with handles, and the white panel. Camera shifts are found by phase correlation between neighbouring frames and checked against the reference with a swipe or flicker view. |
+| Extract | GCC, RCC, BCC, ExG, GRVI, VCI, RGBVI, camera NDVI and decoded NDVI, raw or calibrated with the white panel. Frames whose colour does not fit the days around them are left out. One value per day or per 3 days; Excel and CSV. |
+| Fit | One season at a time with the double logistic, or any of seven models compared by AICc; automatic seasons for double cropping and cross-year seasons, parameter sliders, residuals. |
+| Phenology | Every phenophase with bootstrap intervals; up to three drivers under the curve from ERA5, NASA POWER and MODIS (NDVI and EVI every 8 days, GPP, LAI, FPAR, LST, ET), with lag correlation; nearest AmeriFlux and PhenoCam sites. |
 
 Every edit can be undone with Ctrl+Z. Projects, image measurements, fits and downloaded
 data are kept in the browser, so opening the same season again does not process it again. The settings and results panels resize by dragging their edges.

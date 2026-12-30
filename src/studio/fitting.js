@@ -3,7 +3,7 @@
 
 import { load, save, trim } from '../lib/store.js';
 
-const VERSION = 7; // raise when the engine changes, so saved results are fitted afresh
+const VERSION = 8; // raise when the engine changes, so saved results are fitted afresh
 const SIZE = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
 const workers = [];
 const waiting = new Map(); // id -> {resolve, reject}

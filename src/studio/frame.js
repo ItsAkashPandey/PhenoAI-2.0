@@ -171,6 +171,7 @@ function panel(spec, dir) {
  * Stage views. The old bottom dock is gone: tables, frame grids and residuals open as
  * views of the stage, switched from a bar at its top, so images and charts keep the
  * full height. spec: { main: 'Chart', tabs:[{id,label,count,split}], tab, body(tabId, host), actions } or null.
+ * `view(id)` hears about every change.
  * A view with `split: true` keeps the main content above it (for sliders that move the chart).
  */
 function dock(spec) {
@@ -187,6 +188,7 @@ function dock(spec) {
     const t = tabs.find((x) => x.id === active) || tabs[0];
     const split = !!t.split;
     els.stage.classList.toggle('split', split);
+    spec.view?.(active);
     main.hidden = active !== 'main' && !split;
     alt.hidden = active === 'main';
     alt.replaceChildren();

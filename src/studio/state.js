@@ -3,6 +3,9 @@
 import { DEFAULTS } from '../engine/analyze.js';
 import { RULES } from '../engine/pixels.js';
 
+/** Choices of the Extract step a new project starts with. */
+export const EXTRACT = { index: 'gcc', stat: 'median', window: 3, agg: 1, steady: true };
+
 export const S = {
   key: null, // names this project in the browser's own storage
   name: 'Untitled season',
@@ -10,7 +13,7 @@ export const S = {
   source: null, // 'images' | 'series'
   items: [], // images: {id, name, path, file|url, camera, type, time, timeSource, w, h, quality, whole, flags, excluded, manual}
   camera: null,
-  hours: [10, 14],
+  hours: [9, 16],
   exclude: { cast: true, dark: true, overexposed: true, blurred: true, fog: true, snow: false },
   rois: [],
   refId: null,
@@ -19,12 +22,10 @@ export const S = {
   views: [],
   measured: null,
   table: [],
-  calibrate: true,
-  index: 'gcc',
+  // index, stat, window (days per value, three as in PhenoCam), agg (moving mean, days),
+  // steady (leave out frames whose colour does not fit the days around them)
+  ...EXTRACT,
   roiId: null,
-  stat: 'p90',
-  window: 3, // days per value; three is the PhenoCam standard
-  agg: 1, // moving mean over this many days
   series: null, // {label, points:[{t,v,n}], kind}
   seriesTable: null,
   analysis: null,
@@ -32,11 +33,10 @@ export const S = {
   edits: {}, // `${season}|${model}` -> params moved by hand
   gddBase: 5,
   modisPick: 'ndvi',
-  context: { weather: null, power: null, modis: {}, file: null, layer: null },
+  context: { weather: null, power: null, modis: {}, file: null, layers: [] },
   step: 0,
   dirty: { measure: true, analyze: true },
   loading: null, // {label, done, total} while something long runs
-  seg: { stage: 'mark', points: [], k: 5, colourWeight: 0.25, picked: [] }, // points: [{x, y, l}] for Segment Anything, l = 1 include, 0 exclude
   qc: { ...RULES },
 };
 
@@ -68,6 +68,10 @@ export const keptItems = () => activeItems().filter((i) => !i.excluded && i.time
 export const vegRois = () => S.rois.filter((r) => r.kind !== 'panel');
 
 const UTC = { timeZone: 'UTC' };
+/** Hours as a decimal number to "09:30" and back. The last minute of the day means midnight. */
+export const clock = (h) => { const m = Math.min(1439, Math.round(h * 60)); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+export const unclock = (s) => { const [h, m] = s.split(':').map(Number); return h === 23 && m === 59 ? 24 : h + m / 60; };
+
 export const fmt = {
   date: (t) => (t == null || !Number.isFinite(t) ? '—' : new Date(t * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', ...UTC })),
   short: (t) => (t == null || !Number.isFinite(t) ? '—' : new Date(t * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...UTC })),
@@ -83,6 +87,10 @@ export const fmt = {
 };
 
 export const PALETTE = ['#16a34a', '#f59e0b', '#38bdf8', '#e879f9', '#f43f5e', '#a3e635', '#fb923c', '#2dd4bf'];
+/** How the values a curve is fitted to are drawn, in every step. */
+export const OBS = { kind: 'dots', r: 4.6, ring: true, color: '#3f9a5f' };
+/** Height of a step's main chart: as tall as the window allows without scrolling. */
+export const chartHeight = () => Math.round(Math.max(360, Math.min(600, innerHeight - 360)));
 export const MODEL_COLORS = { beck: '#0f6b3a', elmore: '#2563a8', zhang: '#c2621a', gauss: '#8b3f96', single: '#5b8a1f', gam: '#0f1211', sg: '#7c8580' };
 
 export function setStep(i) { S.step = i; emit('step', i); }

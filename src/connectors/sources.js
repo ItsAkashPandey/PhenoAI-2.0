@@ -20,7 +20,7 @@ function getJSON(url, { keep = 0, timeout = 20000 } = {}) {
     const res = await fetchWithTimeout(url, { timeout });
     if (!res.ok) throw new Error(`${new URL(url, location.href).host} answered ${res.status}.`);
     const data = await res.json();
-    if (keep) save('data', url, data).then(() => trim('data', 400));
+    if (keep) save('data', url, data).then(() => trim('data', 600));
     return data;
   })();
   memo.set(url, p);
@@ -134,7 +134,8 @@ export function gdd(tmin, tmax, base = 5, fromDay = -Infinity) {
 async function modisSnapshot(lat, lon) {
   const index = await getJSON(asset('data/modis/index.json')).catch(() => ({ sites: [] }));
   const key = siteKey(lat, lon);
-  return index.sites.includes(key) ? getJSON(asset(`data/modis/${key}.json`)).catch(() => null) : null;
+  const file = index.sites.includes(key) ? await getJSON(asset(`data/modis/${key}.json`)).catch(() => null) : null;
+  return { products: file?.products || {}, recent: Date.now() - Date.parse(index.updated) < 15 * 864e5 };
 }
 
 const inFlight = new Map(); // NDVI and EVI, or LAI and FPAR, wait for the same block
@@ -149,43 +150,50 @@ function modisBlock(product, lat, lon, block, key) {
 
 /**
  * One MODIS variable at a point. Blocks already on hand are used at once and the rest are
- * fetched side by side. Resolves to { points, cloudy, missing }; `missing` counts blocks
+ * fetched side by side. Resolves to { points, seen, cloudy, missing }; `missing` counts blocks
  * the service could not deliver, which are asked for again next time.
  */
 export async function modis(id, lat, lon, startISO, endISO, onProgress = () => {}) {
   const spec = MODIS.find((m) => m.id === id);
-  const start = dayNumber(startISO), end = Math.min(dayNumber(endISO), Date.now() / 864e5);
-  const need = blocks(PRODUCTS[spec.product].step, start, end);
+  const today = Date.now() / 864e5;
+  const start = dayNumber(startISO), end = Math.min(dayNumber(endISO), today);
   const site = siteKey(lat, lon);
-  const snap = (await modisSnapshot(lat, lon))?.products[spec.product] || {};
-  const rows = [];
-  let done = 0, error = null, missing = 0;
+  const snap = await modisSnapshot(lat, lon);
+  const parts = spec.products.map((p) => [p, []]);
+  let done = 0, total = 0, error = null, missing = 0;
   const queue = [];
-  for (const b of need) {
-    const kept = await load('data', `modis|${spec.product}|${site}|${b.from}`);
-    const best = (kept?.rows.length || 0) > (snap[b.from]?.length || 0) ? kept.rows : snap[b.from];
-    const fresh = kept && Date.now() - kept.at < 3 * 864e5;
-    // composites appear about ten days after they end, so a block that holds all it can is not asked for again
-    const due = b.days.filter((d) => d + PRODUCTS[spec.product].step + 12 < Date.now() / 864e5).length;
-    if (best && (settled(spec.product, b, best) || best.length >= due || fresh)) { rows.push(...best); done++; } else if (kept && fresh) done++;
-    else queue.push([b, best]);
+  for (const [product, rows] of parts) {
+    const { step } = PRODUCTS[product];
+    for (const b of blocks(PRODUCTS[product], start, end)) {
+      total++;
+      const key = `modis2|${product}|${site}|${b.from}`;
+      const kept = await load('data', key);
+      const shipped = snap.products[product]?.[b.from];
+      const best = (kept?.rows.length || 0) > (shipped?.length || 0) ? kept.rows : shipped;
+      const fresh = kept && Date.now() - kept.at < 3 * 864e5;
+      // composites appear about ten days after they end, so a block that holds all it can is not asked for again
+      const due = b.days.filter((d) => d + step + 12 < today).length;
+      if (best && (settled(product, b, best) || best.length >= due || fresh || (shipped && snap.recent))) { rows.push(...best); done++; } else if (kept && fresh) done++;
+      else queue.push({ product, rows, b, best, key });
+    }
   }
-  onProgress(done / need.length);
+  onProgress(done / total);
   await Promise.all(Array.from({ length: Math.min(6, queue.length) }, async () => {
     while (queue.length) {
-      const [b, best] = queue.shift();
+      const { product, rows, b, best, key } = queue.shift();
       try {
-        rows.push(...await modisBlock(spec.product, lat, lon, b, `modis|${spec.product}|${site}|${b.from}`));
+        const got = await modisBlock(product, lat, lon, b, key);
+        rows.push(...(got.length >= (best?.length || 0) ? got : best));
       } catch (err) {
         error = err;
         if (best) rows.push(...best); else missing++;
       }
-      onProgress(++done / need.length);
+      onProgress(++done / total);
     }
   }));
-  const { points, cloudy } = toSeries(spec, rows.filter((r) => r[0] >= start - PRODUCTS[spec.product].step && r[0] <= end).sort((a, b) => a[0] - b[0]));
+  const { points, seen, cloudy } = toSeries(spec, parts.map(([p, rows]) => [p, rows.filter((r) => r[0] >= start - PRODUCTS[p].step && r[0] <= end)]));
   if (!points.length) throw error || new Error(cloudy ? `All ${cloudy} composites in this period are cloudy.` : `${spec.name} has no data for this place and period.`);
-  return { points, cloudy, missing };
+  return { points, seen, cloudy, missing };
 }
 
 // ---- NASA POWER: daily agro-climate at a point (MERRA-2 and CERES) ------------

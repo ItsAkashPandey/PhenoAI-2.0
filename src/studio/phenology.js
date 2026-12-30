@@ -1,14 +1,14 @@
 // Step 6, Phenology: every phenophase per season, drivers from free data services,
 // lagged correlation, and every download.
 
-import { S, emit, on, fmt, setStep, MODEL_COLORS } from './state.js';
+import { S, emit, on, fmt, setStep, chartHeight } from './state.js';
 import { MODELS } from '../engine/models.js';
 import { parseTable } from '../engine/parsers.js';
-import { MODIS, nearby, elevation } from '../connectors/sources.js';
+import { MODIS, nearby } from '../connectors/sources.js';
 import { TimeChart } from '../charts/timechart.js';
-import fit, { ensureAnalysis, analysisCurrent, activeFit, shownSeason } from './fit.js';
+import fit, { ensureAnalysis, analysisCurrent, activeFit, shownSeason, seasonView, seasonSwitch, bindSeasonSwitch } from './fit.js';
 import { allPhases, PHASES, methodText } from './phases.js';
-import { SERVICES, addService, contextLayers, layerPoints, fetching } from './drivers.js';
+import { SERVICES, addService, contextLayers, layerPoints, shownLayers, showLayer, hideLayer, roomForLayer, fetching } from './drivers.js';
 import { exportWorkbook, exportCSV, exportProject, exportChart } from './exports.js';
 import { toast, esc, I, shake } from '../shell.js';
 import { busyHTML, startOrbs } from './orb.js';
@@ -71,11 +71,25 @@ function correlate(a, b) {
   return best ? { ...best, lags } : null;
 }
 
-function fittedDaily() {
-  return S.analysis.seasons.flatMap((_, i) => {
-    const f = activeFit(i);
-    return f ? f.gridX.map((t, k) => ({ t, v: f.gridY[k] })) : [];
-  });
+/** Lines and points of one driver, for its panel under the chart. */
+function driverPanel(layer) {
+  const { color, bars, seen, points, corr } = layer;
+  const clear = seen?.filter((p) => p.ok !== false), cloudy = seen?.filter((p) => p.ok === false);
+  return {
+    id: layer.id, label: `${layer.group}, ${layer.name}`, color,
+    note: [cloudy?.length && 'hollow: cloudy, left out', corr?.r0 != null && `r = ${corr.r0.toFixed(2)}`].filter(Boolean).join(', '),
+    series: bars ? [{ id: layer.id, kind: 'bars', color, points }] : [
+      ...(cloudy?.length ? [{ id: `${layer.id}-out`, label: `${layer.name}, cloudy`, kind: 'dots', r: 3.2, hollow: true, edge: true, color: '#9aa19d', points: cloudy, snap: 2 }] : []),
+      { id: layer.id, label: layer.name, kind: 'line', width: seen ? 3 : 2.2, color, points, maxGap: 48, snap: seen ? 5 : 2 },
+      ...(clear ? [{ id: `${layer.id}-seen`, kind: 'dots', r: 4, ring: true, color, points: clear, tooltip: false }] : []),
+    ],
+  };
+}
+
+function correlationTable(shown) {
+  const lag = (l) => (l === 0 ? 'the same day' : `${Math.abs(l)} days ${l > 0 ? 'later' : 'earlier'}`);
+  return `<div class="tbl-wrap" style="margin-top:20px"><table class="tbl"><thead><tr><th>Driver</th><th class="num">r, same day</th><th class="num">Strongest r</th><th>With the driver taken</th></tr></thead><tbody>
+    ${shown.map((l) => `<tr><td><span class="sw" style="background:${l.color}"></span>${esc(l.group)}, ${esc(l.name)}</td>${l.corr ? `<td class="num">${fmt.n(l.corr.r0, 2)}</td><td class="num">${fmt.n(l.corr.r, 2)}</td><td>${lag(l.corr.lag)}</td>` : '<td colspan="3" class="muted">Too few days in common</td>'}</tr>`).join('')}</tbody></table></div>`;
 }
 
 /** Buttons and progress of the data services, kept right while the panel stays open. */
@@ -97,15 +111,15 @@ function paintServices(host) {
 }
 on('fetching', () => { const host = document.querySelector('.svc-list'); if (host) paintServices(host); });
 
-function lagSVG(corr, name) {
+function lagSVG({ corr, name, color }) {
   const W = 720, H = 200, pl = 48, pr = 16, pt = 20, pb = 32;
   const x = (l) => pl + ((l + 40) / 80) * (W - pl - pr);
   const y = (r) => pt + ((1 - r) / 2) * (H - pt - pb);
   const bw = (W - pl - pr) / 81 - 1.5;
-  const bars = corr.lags.map((l) => `<rect x="${(x(l.lag) - bw / 2).toFixed(1)}" y="${Math.min(y(l.r), y(0)).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.abs(y(l.r) - y(0)).toFixed(1)}" fill="${l.lag === corr.lag ? '#0f6b3a' : '#b9c7be'}"><title>${l.lag} days: r = ${l.r.toFixed(2)}</title></rect>`).join('');
+  const bars = corr.lags.map((l) => `<rect x="${(x(l.lag) - bw / 2).toFixed(1)}" y="${Math.min(y(l.r), y(0)).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.abs(y(l.r) - y(0)).toFixed(1)}" fill="${l.lag === corr.lag ? color : '#c5cbc8'}"><title>${l.lag} days: r = ${l.r.toFixed(2)}</title></rect>`).join('');
   const ticks = [-40, -20, 0, 20, 40].map((l) => `<text x="${x(l)}" y="${H - 10}" text-anchor="middle" class="tc-tick">${l > 0 ? '+' : ''}${l} d</text>`).join('');
   const yt = [-1, -0.5, 0, 0.5, 1].map((r) => `<line x1="${pl}" x2="${W - pr}" y1="${y(r)}" y2="${y(r)}" stroke="rgb(15 18 17 / ${r === 0 ? 0.3 : 0.07})"/><text x="${pl - 8}" y="${y(r) + 4}" text-anchor="end" class="tc-tick">${r}</text>`).join('');
-  return `<p class="body-sm" style="margin-bottom:8px">Correlation of the fitted curve with ${esc(name)}, with the driver shifted by up to 40 days. Positive lag: the driver comes later.</p>
+  return `<h3 class="sect-title" style="margin:16px 0 4px">${esc(name)}</h3>
     <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Lag correlation">${yt}${bars}${ticks}</svg>`;
 }
 
@@ -127,17 +141,15 @@ export default {
       emit('rerender');
       return;
     }
-    const a = S.analysis;
     const list = allPhases();
     const layers = contextLayers();
-    const layer = layers.find((l) => l.id === S.context.layer) || layers[0];
 
     let ch = null;
     const downloadMain = () => exportWorkbook();
 
     ui.panel({
       step: 5, total: ui.total, title: 'Phenology',
-      hint: `Start, peak and end of each season, from the fitted curve. SOS and EOS use ${methodText()}.`,
+      hint: `Start, peak and end of the season, beside weather and satellite data. SOS and EOS at ${methodText()}.`,
       tabs: [{ id: 'drivers', label: 'Drivers' }, { id: 'download', label: 'Download' }],
       back: ui.back,
       foot: `<button class="btn lg accent" type="button" id="dl-main" style="flex:1">${I.download}Download results</button>`,
@@ -161,14 +173,14 @@ export default {
         }
         const noSite = S.site.lat == null;
         host.innerHTML = `
-          <div class="sect"><h2 class="sect-title">Site</h2>${noSite ? '<p class="note warn">No location yet. Add latitude and longitude in Load, Site.</p>' : `<p class="mono">${fmt.n(S.site.lat, 4)}, ${fmt.n(S.site.lon, 4)}<span id="elev"></span></p>`}</div>
-          <div class="sect"><h2 class="sect-title">Add data from free services</h2>
+          ${noSite ? '<p class="note warn">No location yet. Add latitude and longitude in Load, Site.</p>' : ''}
+          <div class="sect"><h2 class="sect-title">Add drivers</h2>
             <div class="svc-list">${SERVICES.map((s) => `<div class="svc"><div><b>${s.name}</b><small>${s.what}</small><small class="muted">${s.who}</small></div>
               <button class="btn sm ghost" type="button" data-svc="${s.id}"></button>
               ${s.id === 'modis' ? `<select class="select" id="modis-id" aria-label="MODIS product">${MODIS.map((m) => `<option value="${m.id}" ${m.id === S.modisPick ? 'selected' : ''}>${m.name}, ${m.long}</option>`).join('')}</select>` : ''}
               <div class="svc-bar" data-bar="${s.id}" hidden><i></i></div></div>`).join('')}</div></div>
           ${S.context.weather ? `<label class="field"><span class="sect-title">Base temperature for degree days</span><input class="input mono" id="gdd-base" type="number" step="0.5" value="${S.gddBase}"></label>` : ''}
-          <div class="sect" id="near"><h2 class="sect-title">Flux towers and phenocams near the site</h2><p class="hint">${noSite ? 'Needs a site location.' : 'Looking up…'}</p></div>`;
+          ${noSite ? '' : '<details class="more" id="near"><summary>Flux towers and phenocams nearby</summary><div><p class="hint">Looking up…</p></div></details>'}`;
         host.querySelectorAll('[data-svc]').forEach((b) => b.addEventListener('click', () => {
           if (b.dataset.svc === 'file') {
             const inp = document.createElement('input');
@@ -178,7 +190,7 @@ export default {
                 const f = inp.files[0];
                 const tbl = parseTable(await f.text(), f.name);
                 S.context.file = { name: f.name, ...tbl };
-                S.context.layer = `f:${tbl.preferred || tbl.columns[0]}`;
+                showLayer(`f:${tbl.preferred || tbl.columns[0]}`);
                 emit('rerender');
               } catch (err) { toast(err.message, { error: true }); }
             };
@@ -191,58 +203,52 @@ export default {
         paintServices(host);
         host.querySelector('#modis-id').onchange = (e) => { S.modisPick = e.target.value; paintServices(host); };
         host.querySelector('#gdd-base')?.addEventListener('change', (e) => { S.gddBase = +e.target.value || 0; emit('rerender'); });
-        if (!noSite) {
-          elevation(S.site.lat, S.site.lon).then((el) => { const n = host.querySelector('#elev'); if (n && el != null) n.textContent = `, ${Math.round(el)} m above sea level`; }).catch(() => {});
+        host.querySelector('#near')?.addEventListener('toggle', (e) => {
+          const box = e.target.lastElementChild;
           const site = `${S.site.lat},${S.site.lon}`;
+          if (!e.target.open || box.dataset.site === site) return;
+          box.dataset.site = site;
           (near?.site === site ? Promise.resolve(near) : nearby(S.site.lat, S.site.lon)).then((n) => {
             near = { ...n, site };
-            const box = host.querySelector('#near');
-            if (!box) return;
             const row = (x, kind) => `<li><a class="link" href="${kind === 'flux' ? esc(x.url) : `https://phenocam.nau.edu/webcam/sites/${esc(x.id)}/`}" target="_blank" rel="noopener">${esc(x.id)}</a> <span class="muted">${Math.round(x.km).toLocaleString('en')} km${kind === 'flux' && x.igbp ? `, ${esc(x.igbp)}` : ''}</span></li>`;
             const FAR = 1000;
-            const rows = (all, kind) => { const l = all.filter((x) => x.km <= FAR).slice(0, 3); return l.map((x) => row(x, kind)).join('') || `<li class="muted">None within ${FAR.toLocaleString('en')} km</li>`; };
-            box.innerHTML = `<h2 class="sect-title">Flux towers and phenocams near the site</h2>
-              <p class="caption">AmeriFlux</p><ul class="near-list">${rows(n.flux, 'flux')}</ul>
-              <p class="caption">PhenoCam Network</p><ul class="near-list">${rows(n.phenocam, 'cam')}</ul>
+            const rows = (all, kind) => all.filter((x) => x.km <= FAR).slice(0, 3).map((x) => row(x, kind)).join('') || `<li class="muted">None within ${FAR.toLocaleString('en')} km</li>`;
+            box.innerHTML = `<div><p class="caption">AmeriFlux</p><ul class="near-list">${rows(n.flux, 'flux')}</ul></div>
+              <div><p class="caption">PhenoCam Network</p><ul class="near-list">${rows(n.phenocam, 'cam')}</ul></div>
               <p class="hint">AmeriFlux data needs a free account. Download the BASE file there and add it with Flux or logger file.</p>`;
-          }).catch(() => { const box = host.querySelector('#near'); if (box) box.querySelector('.hint').textContent = 'Lookup failed. Try again later.'; });
-        }
+          }).catch(() => { delete box.dataset.site; box.innerHTML = '<p class="hint">Lookup failed. Close and open this again to retry.</p>'; });
+        }, { capture: true });
       },
     });
     document.querySelector('#dl-main').onclick = downloadMain;
 
-    let corr = null;
-    let lp = null;
-    if (layer) {
-      lp = layerPoints(layer);
-      corr = lp?.length ? correlate(fittedDaily(), lp) : null;
-    }
+    const si = shownSeason();
+    const view = seasonView(si);
+    const curve = activeFit(si).gridX.map((t, k) => ({ t, v: activeFit(si).gridY[k] })).filter((p) => p.t >= view.xDomain[0] && p.t <= view.xDomain[1]);
+    const shown = shownLayers().map((l) => { const points = layerPoints(l) || []; return { ...l, points, corr: correlate(curve, points) }; });
+    const on = new Set(shown.map((l) => l.id));
+    const spare = layers.filter((l) => !on.has(l.id));
     ui.stage.innerHTML = `<div class="stage-pad">
+      <div class="sheet"><div class="sheet-top"><h2>${shown.length ? 'Greenness and its drivers' : 'Fitted season'}</h2>${seasonSwitch()}</div>
+        ${layers.length ? `<div class="driver-bar">${shown.map((l) => `<span class="driver"><i style="background:${l.color}"></i>${esc(l.name)}<button type="button" data-hide="${esc(l.id)}" aria-label="Remove ${esc(l.name)}">${I.x}</button></span>`).join('')}
+          ${spare.length && roomForLayer() ? `<select class="select" id="add-layer" aria-label="Add a driver to the chart"><option value="">${shown.length ? 'Add another driver' : 'Choose a driver'}</option>${[...new Set(spare.map((l) => l.group))].map((g) => `<optgroup label="${esc(g)}">${spare.filter((l) => l.group === g).map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</optgroup>`).join('')}</select>` : ''}</div>` : '<p class="hint" style="margin-bottom:12px">Add weather or satellite data on the left to compare up to three drivers with the season.</p>'}
+        <div id="ph-chart"></div>
+        ${shown.length ? correlationTable(shown) : ''}</div>
       <div class="sheet"><div class="sheet-top"><h2>Season calendar</h2><div class="legend"><span><i style="background:var(--dormant)"></i>dormant</span><span><i style="background:var(--greenup)"></i>green-up</span><span><i style="background:var(--peak)"></i>mature</span><span><i style="background:var(--senescence)"></i>senescence</span></div></div>
         ${ribbon(list)}
-        <div class="stats" style="margin-top:24px">${list.map((p) => `<div class="stat"><span>${esc(p.season)}</span><b class="sm">${p.sos == null ? (p.eos == null ? 'No dates' : `Until ${fmt.short(p.eos)}`) : p.eos == null ? `From ${fmt.short(p.sos)}` : `${fmt.short(p.sos)} to ${fmt.short(p.eos)}`}</b><small>${p.los == null ? 'the record does not cover the whole season' : `${Math.round(p.los)} days, peak ${fmt.short(p.peak)}`}</small></div>`).join('')}</div></div>
-      <div class="sheet"><div class="sheet-top"><h2>${layer ? 'Compare with drivers' : 'Fitted seasons'}</h2>
-        ${layers.length ? `<select class="select" id="layer" style="max-width:360px;min-height:36px" aria-label="Driver">${[...new Set(layers.map((l) => l.group))].map((g) => `<optgroup label="${esc(g)}">${layers.filter((l) => l.group === g).map((l) => `<option value="${l.id}" ${l.id === layer?.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</optgroup>`).join('')}</select>` : '<span class="caption">Add weather, POWER, MODIS or flux data in Drivers.</span>'}</div>
-        <div id="ph-chart"></div>
-        ${corr ? `<p class="body-sm mono" style="margin-top:12px">Pearson r = ${fmt.n(corr.r0, 2)} on the same day (n = ${corr.n0}). Strongest at a ${corr.lag > 0 ? '+' : ''}${corr.lag} day lag: r = ${fmt.n(corr.r, 2)}.</p>` : ''}
-      </div></div>`;
-    ui.stage.querySelector('#layer')?.addEventListener('change', (e) => { S.context.layer = e.target.value; emit('rerender'); });
-    ch = new TimeChart(ui.stage.querySelector('#ph-chart'), { height: 420, yLabel: S.series.short || 'Value', yFormat: (v) => v.toFixed(3) });
-    const series = [
-      { id: 'obs', label: S.source === 'images' && S.window > 1 ? `${S.window}-day value` : 'Daily value', kind: 'dots', r: 2.2, color: '#9fb5a6', opacity: 0.85, points: a.points.filter((_, i) => a.keep[i]) },
-      ...a.seasons.map((s, si) => { const f = activeFit(si); return { id: `f${si}`, label: 'Fitted curve', kind: 'line', width: 3, color: MODEL_COLORS[f.id] || '#0f6b3a', points: f.gridX.map((t, k) => ({ t, v: f.gridY[k] })), primary: si === 0 }; }),
-    ];
-    if (layer && lp?.length) series.unshift({ id: 'ctx', label: layer.name, kind: layer.bars ? 'bars' : 'line', axis: 'y2', color: '#b4691f', width: 1.6, opacity: layer.bars ? 0.45 : 0.9, points: lp, dots: layer.sparse, maxGap: layer.sparse ? 40 : 10, snap: 10 });
-    const markers = list.flatMap((ph) => [['SOS', ph.sos, '#15803d'], ['POS', ph.peak, '#0f1211'], ['EOS', ph.eos, '#c2621a']].filter(([, t]) => t != null).map(([label, t, color]) => ({ t, label, color })));
-    const t0 = a.points[0].t, t1 = a.points[a.points.length - 1].t;
-    ch.update({ series, markers, xDomain: [t0, t1], y2Label: layer?.name, spans: a.seasons.map((s) => ({ t0: s.t0, t1: s.t1, label: s.label })) });
+        <div class="stats" style="margin-top:24px">${list.map((p) => `<div class="stat"><span>${esc(p.season)}</span><b class="sm">${p.sos == null ? (p.eos == null ? 'No dates' : `Until ${fmt.short(p.eos)}`) : p.eos == null ? `From ${fmt.short(p.sos)}` : `${fmt.short(p.sos)} to ${fmt.short(p.eos)}`}</b><small>${p.los == null ? 'the record does not cover the whole season' : `${Math.round(p.los)} days, peak ${fmt.short(p.peak)}`}</small></div>`).join('')}</div></div></div>`;
+    bindSeasonSwitch(ui.stage);
+    ui.stage.querySelectorAll('[data-hide]').forEach((b) => { b.onclick = () => { hideLayer(b.dataset.hide); emit('rerender'); }; });
+    ui.stage.querySelector('#add-layer')?.addEventListener('change', (e) => { showLayer(e.target.value); emit('rerender'); });
+    ch = new TimeChart(ui.stage.querySelector('#ph-chart'), { height: shown.length ? 340 : chartHeight(), yLabel: S.series.short || S.series.column || 'Value', yFormat: (v) => v.toFixed(3) });
+    ch.update({ ...view, panels: shown.map(driverPanel) });
 
+    const lagged = shown.filter((l) => l.corr);
     ui.dock({
       main: 'Chart',
-      tabs: [{ id: 'dates', label: 'All phenophases' }, ...(corr ? [{ id: 'lag', label: 'Lag correlation' }] : [])],
+      tabs: [{ id: 'dates', label: 'All dates' }, ...(lagged.length ? [{ id: 'lag', label: 'Lag correlation' }] : [])],
       body: (t, host) => {
-        if (t === 'dates') { host.innerHTML = sheet(list); return; }
-        host.innerHTML = lagSVG(corr, layer.name);
+        host.innerHTML = t === 'dates' ? sheet(list) : `<p class="body-sm">Correlation of the fitted curve with each driver, shifted by up to 40 days. At a positive lag the driver comes later.</p>${lagged.map(lagSVG).join('')}`;
       },
     });
   },

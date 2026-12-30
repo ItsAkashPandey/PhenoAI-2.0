@@ -29,13 +29,14 @@ for (const st of stations) {
   files.set(key, file);
   const from = Math.min(...cams.map((c) => day(c.first))) - 30;
   const to = Math.min(today, Math.max(...cams.map((c) => day(c.last))) + 60);
-  for (const product of ['MOD13Q1', 'MOD17A2HGF', 'MCD15A2H', 'MOD11A2', 'MOD16A2GF']) {
+  for (const product of ['MOD13Q1', 'MYD13Q1', 'MOD17A2HGF', 'MCD15A2H', 'MOD11A2', 'MOD16A2GF']) {
     const have = (file.products[product] ||= {});
-    for (const b of blocks(PRODUCTS[product].step, from, to)) {
-      if (have[b.from] && settled(product, b, have[b.from])) continue;
+    for (const b of blocks(PRODUCTS[product], from, to)) {
+      if (have[b.from]?.[0]?.length === PRODUCTS[product].bands.length + 1 && settled(product, b, have[b.from])) continue;
       jobs.push(async () => {
         const rows = await fetchFilled(product, st.lat, st.lon, b);
-        if (rows.length && rows.length >= (have[b.from]?.length || 0)) have[b.from] = rows;
+        // an empty answer is kept too: it tells the site that there is nothing to wait for yet
+        if (rows.length >= (have[b.from]?.length || 0)) have[b.from] = rows;
       });
     }
   }

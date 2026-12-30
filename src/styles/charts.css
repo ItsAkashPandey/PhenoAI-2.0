@@ -9,21 +9,21 @@
 .tc-legend button:active { transform: scale(0.97); }
 .tc-legend button[aria-pressed='false'] { opacity: 0.4; text-decoration: line-through; }
 .tc-legend i { flex: none; display: inline-block; }
-.tc-legend i.ln { width: 16px; height: 3px; border-radius: 2px; }
+.tc-legend i.ln { width: 18px; height: 4px; border-radius: 2px; }
 .tc-legend i.dt { width: 8px; height: 8px; border-radius: 50%; }
 .tc-legend i.sq { width: 10px; height: 10px; border-radius: 2px; opacity: 0.6; }
 .tc-reset { border: 1px solid var(--line-2); background: var(--surface); border-radius: var(--r-md); padding: 4px 8px; font-size: 13px; font-weight: 500; cursor: pointer; }
 .tc-svg { width: 100%; height: auto; overflow: visible; user-select: none; touch-action: pan-y; cursor: crosshair; }
 .tc-grid line { stroke: rgb(15 18 17 / 0.07); }
 .tc-axis { stroke: var(--line-3) !important; }
-.tc-tickmark { stroke: var(--line-3) !important; }
+.tc-grid .tc-month { stroke: rgb(15 18 17 / 0.045); }
 .tc-tick { font: 12px/1 var(--mono); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
 .tc-label { font: 500 13px/1 var(--font); fill: var(--ink-2); }
-.tc-y2 { fill: #8a5a1c; }
+.tc-note { font: 12px/1 var(--mono); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.tc-label, .tc-note { paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; }
 .tc-empty { font: 15px var(--font); fill: var(--ink-3); }
 .tc-span { fill: rgb(15 18 17 / 0.018); }
 .tc-span.alt { fill: rgb(15 18 17 / 0.045); }
-.tc-span.active { fill: rgb(15 107 58 / 0.07); }
 .tc-span-label { font: 500 12px/1 var(--mono); fill: var(--ink-3); }
 .tc-marker { font: 600 11.5px/1 var(--mono); fill: #fff; }
 .tc-cross { stroke: var(--ink); stroke-opacity: 0.5; stroke-width: 1; pointer-events: none; }

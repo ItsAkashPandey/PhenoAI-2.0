@@ -1,9 +1,9 @@
-// Step 4, Extract: channel means inside each area for every frame, colour indices,
-// panel calibration, one value per day, and the spreadsheet export.
+// Step 4, Extract: channel means inside each area for every frame, one colour index from
+// them, one value for every few days, and the spreadsheet export.
 
-import { S, emit, ask, activeItems, fmt, vegRois } from './state.js';
+import { S, emit, ask, activeItems, fmt, vegRois, OBS, chartHeight } from './state.js';
 import { record } from './history.js';
-import { buildTable, availableIndices, indexLabel, dailySummary, INDEX_DEFS } from '../engine/extract.js';
+import { buildTable, availableIndices, indexLabel, dailySummary, isOdd, INDEX_DEFS } from '../engine/extract.js';
 import { aggregate } from '../engine/series.js';
 import { exportWorkbook, exportCSV, STATS } from './exports.js';
 import { TimeChart } from '../charts/timechart.js';
@@ -18,7 +18,7 @@ async function measure() {
   try { res = await ask('measure', { rois, follow: S.follow && !!S.shifts }); } catch (err) { S.dirty.measure = true; throw err; }
   if (S.key !== project) return;
   S.measured = res.results;
-  S.table = buildTable(activeItems(), S.measured, S.rois, { calibrate: S.calibrate });
+  S.table = buildTable(activeItems(), S.measured, S.rois);
   S.dirty.analyze = true;
   emit('edited');
 }
@@ -53,28 +53,14 @@ export function seriesFromTable() {
   S.roiId = roi.id;
   const keys = availableIndices(S.table);
   if (!keys.includes(S.index)) S.index = keys[0];
-  const pts = S.table.filter((r) => r.roiId === roi.id && Number.isFinite(r[S.index])).map((r) => ({ t: r.time, v: r[S.index] }));
+  const all = S.table.filter((r) => r.roiId === roi.id && Number.isFinite(r[S.index]));
+  const pts = all.filter((r) => !S.steady || !isOdd(r, S.index)).map((r) => ({ t: r.time, v: r[S.index] }));
   const daily = movingMean(aggregate(pts, { stat: S.stat, window: S.window }), S.agg);
-  S.series = { label: `${roi.name}, ${indexLabel(S.index)}, ${valueName()}${S.agg > 1 ? `, ${S.agg}-day moving mean` : ''}`, short: indexLabel(S.index), points: daily, raw: pts, kind: 'images', index: S.index };
+  S.series = { label: `${roi.name}, ${indexLabel(S.index)}, ${valueName()}${S.agg > 1 ? `, ${S.agg}-day moving mean` : ''}`, short: indexLabel(S.index), points: daily, raw: pts, odd: all.length - pts.length, kind: 'images', index: S.index };
   return S.series;
 }
 
-function noise(points) {
-  // median absolute day-to-day change: how much light still leaks into the index
-  const d = [];
-  for (let i = 1; i < points.length; i++) if (points[i].t - points[i - 1].t <= 4) d.push(Math.abs(points[i].v - points[i - 1].v));
-  d.sort((a, b) => a - b);
-  return d.length ? d[d.length >> 1] : NaN;
-}
-
-function indexGroups(keys) {
-  const groups = [
-    ['Colour', keys.filter((k) => !k.endsWith('_cal') && !k.startsWith('ndvi'))],
-    ['Panel calibrated', keys.filter((k) => k.endsWith('_cal') && !k.startsWith('ndvi'))],
-    ['NDVI', keys.filter((k) => k.startsWith('ndvi'))],
-  ];
-  return groups.filter(([, ks]) => ks.length);
-}
+const MAIN = ['gcc', 'grvi', 'rgbvi'];
 
 function tableHTML(rows, cols, limit = 400) {
   const shown = rows.slice(0, limit);
@@ -86,7 +72,7 @@ function tableHTML(rows, cols, limit = 400) {
 export default {
   id: 'extract',
   label: 'Extract',
-  locked: () => (S.source !== 'images' ? 'Load images first' : !vegRois().length ? 'Draw or segment an area first' : null),
+  locked: () => (S.source !== 'images' ? 'Load images first' : !vegRois().length ? 'Draw an area first' : null),
   status: () => (S.source === 'images' && S.table.length && !S.dirty.measure ? `${indexLabel(S.index)}, ${fmt.int(S.series?.points.length)} values` : ''),
   async render(ui) {
     if (S.dirty.measure || !S.table.length) {
@@ -102,26 +88,24 @@ export default {
     }
     const keys = availableIndices(S.table);
     const series = seriesFromTable();
-    const panel = S.rois.find((r) => r.kind === 'panel');
-    const clipped = S.table.filter((r) => r.panelClip > 0.05).length;
     const base = S.index.replace(/_cal$/, '');
-    const calKey = `${base}_cal`;
-    const hasCal = keys.includes(calKey) && keys.includes(base);
-    const pairDaily = (k) => movingMean(aggregate(S.table.filter((r) => r.roiId === S.roiId && Number.isFinite(r[k])).map((r) => ({ t: r.time, v: r[k] })), { stat: S.stat, window: S.window }), S.agg);
-    const rawDaily = hasCal ? pairDaily(base) : null;
-    const calDaily = hasCal ? pairDaily(calKey) : null;
+    const bases = keys.filter((k) => !k.endsWith('_cal'));
+    const area = S.table.filter((r) => r.roiId === S.roiId);
+    const panelFrames = area.filter((r) => r[`${base}_cal`] != null).length;
     const set = (label, fn) => { record(label, fn); S.dirty.analyze = true; emit('rerender'); };
+    const pick = (list) => list.map((k) => `<label class="opt"><input type="radio" name="idx" value="${k}" ${k === base ? 'checked' : ''}><span><b>${INDEX_DEFS[k].name}</b><small>${esc(INDEX_DEFS[k].long)}</small></span></label>`).join('');
+    const seg = (id, now, list) => `<div class="seg fill" id="${id}">${list.map(([v, l]) => `<button type="button" aria-pressed="${now === v}" data-v="${v}">${l}</button>`).join('')}</div>`;
 
     ui.panel({
       step: 3, total: ui.total, title: 'Extract',
-      hint: 'Mean red, green and blue inside the area for each frame, then one value for each day or three days.',
+      hint: 'Greenness of the area in every image, then one value for every few days.',
       tabs: [{ id: 'measure', label: 'Measure' }, { id: 'download', label: 'Download' }],
       back: ui.back,
       next: ui.nextStep('Continue to Fit'),
       body: (tab, host) => {
         if (tab === 'download') {
           host.innerHTML = `
-            <div class="sect"><h2 class="sect-title">Excel workbook</h2><p>Per-image values, daily summaries with the 5th to 95th percentiles, and the settings used.</p>
+            <div class="sect"><h2 class="sect-title">Excel workbook</h2><p>Values per image and per day, and the settings used.</p>
               <button class="btn accent block" id="xlsx">${I.fileXls}Download .xlsx</button></div>
             <div class="sect"><h2 class="sect-title">CSV</h2><p>The same tables as plain text for R or Python.</p>
               <div class="row2"><button class="btn ghost" id="csv-img">${I.fileCsv}Per image</button><button class="btn ghost" id="csv-day">${I.fileCsv}Daily</button></div></div>`;
@@ -130,57 +114,52 @@ export default {
           host.querySelector('#csv-day').onclick = () => exportCSV('daily');
           return;
         }
+        const main = bases.filter((k) => MAIN.includes(k)).sort((a, b) => MAIN.indexOf(a) - MAIN.indexOf(b));
+        const rest = bases.filter((k) => !MAIN.includes(k));
         host.innerHTML = `
           ${vegRois().length > 1 ? `<label class="field"><span class="sect-title">Area</span><select class="select" id="roi">${vegRois().map((r) => `<option value="${r.id}" ${r.id === S.roiId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
-          <div class="sect"><h2 class="sect-title">Index</h2>
-            ${indexGroups(keys).map(([g, ks]) => `<div class="opt-list" role="radiogroup" aria-label="${g}"><p class="caption">${g}</p>${ks.map((k) => {
-              const d = INDEX_DEFS[k.replace(/_cal$/, '')];
-              return `<label class="opt"><input type="radio" name="idx" value="${k}" ${k === S.index ? 'checked' : ''}><span><b>${indexLabel(k)}</b><small class="mono">${esc(d?.formula || '')}</small></span></label>`;
-            }).join('')}</div>`).join('')}</div>
-          <div class="sect"><h2 class="sect-title">Days per value</h2>
-            <div class="seg fill" id="win">${[[1, 'Every day'], [3, '3 days']].map(([v, l]) => `<button type="button" aria-pressed="${S.window === v}" data-v="${v}">${l}</button>`).join('')}</div>
-            <p class="hint">Three-day values even out cloud and haze, and are what PhenoCam uses for transition dates.</p></div>
-          <div class="sect"><h2 class="sect-title">Statistic</h2>
-            <div class="seg fill" id="stat">${[['p90', '90th pct.'], ['mean', 'Mean'], ['median', 'Median']].map(([v, l]) => `<button type="button" aria-pressed="${S.stat === v}" data-v="${v}">${l}</button>`).join('')}</div>
-            <p class="hint">The 90th percentile is the PhenoCam standard; it reduces the effect of images darkened by cloud and shadow.</p></div>
-          <div class="sect"><h2 class="sect-title">Moving mean</h2>
-            <div class="seg fill" id="agg">${[[1, 'Off'], [3, '3 days'], [5, '5 days'], [15, '15 days']].map(([v, l]) => `<button type="button" aria-pressed="${S.agg === v}" data-v="${v}">${l}</button>`).join('')}</div>
-            <p class="hint">The wheat study used a 3-day mean before fitting.</p></div>
-          <div class="sect"><h2 class="sect-title">White panel</h2>${panel ? (S.calibrate ? `<p class="note good">Calibrated indices added${clipped ? `. ${clipped} frames skipped, panel clipped` : ''}.</p>` : '<p class="note">Panel marked, calibration off.</p>') : '<p class="note">No white panel marked. Mark one in Area to correct for changes in illumination.</p>'}</div>`;
+          <div class="sect"><h2 class="sect-title">Index</h2><div class="opt-list">${pick(main)}</div>
+            ${rest.length ? `<details class="more" ${rest.includes(base) ? 'open' : ''}><summary>More indices</summary><div><div class="opt-list">${pick(rest)}</div></div></details>` : ''}</div>
+          ${panelFrames ? `<div class="sect"><label class="opt"><input class="switch" type="checkbox" id="cal" ${S.index.endsWith('_cal') ? 'checked' : ''}><span><b>Calibrate with the white panel</b><small>${fmt.int(panelFrames)} of ${fmt.int(area.length)} images can be used. In the others the panel is in glare, or in shade while the plants are in sun.</small></span></label></div>` : ''}
+          <details class="more"><summary>More settings</summary><div>
+            <div class="sect"><h2 class="sect-title">One value for</h2>${seg('win', S.window, [[1, 'Every day'], [3, '3 days']])}</div>
+            <div class="sect"><h2 class="sect-title">Taken as</h2>${seg('stat', S.stat, [['median', 'Median'], ['mean', 'Mean'], ['p90', '90th pct.']])}</div>
+            <div class="sect"><h2 class="sect-title">Moving mean</h2>${seg('agg', S.agg, [[1, 'Off'], [3, '3 days'], [5, '5 days'], [15, '15 days']])}</div>
+            <label class="opt"><input class="switch" type="checkbox" id="steady" ${S.steady ? 'checked' : ''}><span><b>Leave out unusual colours</b><small>Images whose colour jumps away from the three weeks around them.</small></span></label></div></details>`;
         host.querySelector('#roi')?.addEventListener('change', (e) => set('Change area', () => { S.roiId = e.target.value; }));
-        host.querySelectorAll('input[name=idx]').forEach((r) => r.addEventListener('change', () => set(`Use ${indexLabel(r.value)}`, () => { S.index = r.value; })));
-        host.querySelector('#win').onclick = (e) => { const b = e.target.closest('button'); if (b && +b.dataset.v !== S.window) set('Change days per value', () => { S.window = +b.dataset.v; }); };
-        host.querySelector('#stat').onclick = (e) => { const b = e.target.closest('button'); if (b && b.dataset.v !== S.stat) set('Change daily value', () => { S.stat = b.dataset.v; }); };
-        host.querySelector('#agg').onclick = (e) => { const b = e.target.closest('button'); if (b && +b.dataset.v !== S.agg) set('Change moving mean', () => { S.agg = +b.dataset.v; }); };
+        const use = (k, cal) => { S.index = cal && keys.includes(`${k}_cal`) ? `${k}_cal` : k; };
+        host.querySelectorAll('input[name=idx]').forEach((r) => r.addEventListener('change', () => set(`Use ${INDEX_DEFS[r.value].name}`, () => use(r.value, S.index.endsWith('_cal')))));
+        host.querySelector('#cal')?.addEventListener('change', (e) => set(e.target.checked ? 'Calibrate with panel' : 'Stop calibrating', () => use(base, e.target.checked)));
+        host.querySelector('#steady').onchange = (e) => set(e.target.checked ? 'Leave out unusual colours' : 'Keep unusual colours', () => { S.steady = e.target.checked; });
+        const choose = (id, key, label, read) => { host.querySelector(id).onclick = (e) => { const b = e.target.closest('button'); if (b && read(b.dataset.v) !== S[key]) set(label, () => { S[key] = read(b.dataset.v); }); }; };
+        choose('#win', 'window', 'Change days per value', Number);
+        choose('#stat', 'stat', 'Change statistic', String);
+        choose('#agg', 'agg', 'Change moving mean', Number);
       },
     });
 
-    const nRaw = rawDaily ? noise(rawDaily) : null;
-    const nCal = calDaily ? noise(calDaily) : null;
     const roi = vegRois().find((r) => r.id === S.roiId);
     ui.stage.innerHTML = `<div class="stage-pad">
       <div class="sheet">
-        <div class="sheet-top"><h2>${esc(indexLabel(S.index))} in ${esc(roi?.name || '')}</h2><span class="caption">${fmt.int(series.raw.length)} frames, ${fmt.int(series.points.length)} values</span></div>
-        ${hasCal ? `<div class="stats" style="margin-bottom:16px"><div class="stat"><span>Day-to-day noise, raw</span><b class="sm">${fmt.n(nRaw, 4)}</b></div><div class="stat"><span>After panel calibration</span><b class="sm">${fmt.n(nCal, 4)}</b><small>${Number.isFinite(nRaw) && Number.isFinite(nCal) ? `${Math.round((1 - nCal / nRaw) * 100)}% lower` : ''}</small></div></div>` : ''}
+        <div class="sheet-top"><h2>${esc(indexLabel(S.index))}, ${esc(roi?.name || '')}</h2><span class="caption">${fmt.int(series.raw.length)} images${series.odd ? `, ${fmt.int(series.odd)} with an unusual colour left out` : ''}</span></div>
         <div id="ex-chart"></div></div></div>`;
-    const ch = new TimeChart(ui.stage.querySelector('#ex-chart'), { height: 400, yLabel: indexLabel(S.index), yFormat: (v) => v.toFixed(3) });
-    const other = hasCal ? (S.index === calKey ? rawDaily : calDaily) : null;
+    const ch = new TimeChart(ui.stage.querySelector('#ex-chart'), { height: chartHeight(), yLabel: INDEX_DEFS[base].name, yFormat: (v) => v.toFixed(3) });
+    const name = valueName().replace(/^d/, 'D');
     ch.update({ series: [
-      { id: 'raw', label: 'Each frame', kind: 'dots', r: 1.8, color: '#a8bcae', opacity: 0.75, points: series.raw, tooltip: false },
-      ...(other ? [{ id: 'other', label: S.index === calKey ? 'Daily, raw' : 'Daily, calibrated', kind: 'dots', r: 2.4, color: '#c2621a', opacity: 0.8, points: other }] : []),
-      { id: 'day', label: valueName().replace(/^d/, 'D'), kind: 'dots', r: 3, color: '#0f6b3a', points: series.points, primary: true },
+      { id: 'raw', label: 'Each image', kind: 'dots', r: 1.8, edge: 'cut', color: '#a9c4b2', opacity: 0.7, points: series.raw, tooltip: false },
+      { id: 'day', label: name, ...OBS, color: '#0f6b3a', points: series.points, primary: true },
     ] });
 
-    const daily = dailySummary(S.table.filter((r) => r.roiId === S.roiId), [S.index]);
+    const daily = dailySummary(area, [S.index], { steady: S.steady });
     ui.dock({
       main: 'Chart',
-      tabs: [{ id: 'daily', label: 'Daily table', count: daily.length }, { id: 'frames', label: 'Per image', count: S.table.filter((r) => r.roiId === S.roiId).length }],
+      tabs: [{ id: 'daily', label: 'Daily table', count: daily.length }, { id: 'frames', label: 'Per image', count: area.length }],
       body: (t, host) => {
         if (t === 'daily') {
           const cols = Object.keys(daily[0] || {}).map((k) => [k, k, typeof daily[0][k] === 'number', k === 'n' ? 0 : 4]);
           host.innerHTML = tableHTML(daily.toReversed(), cols);
         } else {
-          const rows = S.table.filter((r) => r.roiId === S.roiId).toReversed().map((r) => ({ ...r, time: fmt.stamp(r.time) }));
+          const rows = area.toReversed().map((r) => ({ ...r, time: fmt.stamp(r.time) }));
           const cols = [['time', 'Time'], ['R', 'R', true, 1], ['G', 'G', true, 1], ['B', 'B', true, 1], ['gcc', 'GCC', true], ['rcc', 'RCC', true], ['exg', 'ExG', true],
             ...(keys.includes('gcc_cal') ? [['gcc_cal', 'GCC cal.', true]] : []), ...(keys.includes('ndvi_cam') ? [['ndvi_cam', 'Camera NDVI', true, 3]] : []), ['flags', 'Flags']];
           host.innerHTML = tableHTML(rows, cols);
