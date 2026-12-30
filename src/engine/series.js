@@ -44,6 +44,14 @@ export function aggregate(points, { stat = 'p90', window = 1 } = {}) {
   return out;
 }
 
+/** Median of the two values before and the two after. The top of a short, steep peak is far from
+ *  the rolling median but close to these, a stray value is far from both. */
+function beside(points, i) {
+  const near = [];
+  for (let j = Math.max(0, i - 2); j <= Math.min(points.length - 1, i + 2); j++) if (j !== i && Math.abs(points[j].t - points[i].t) <= 10) near.push(points[j].v);
+  return near.length ? median(near) : points[i].v;
+}
+
 /** Rolling-median (Hampel) screen. Returns a keep-mask aligned with points. */
 export function hampel(points, { halfWindow = 10, k = 3 } = {}) {
   const keep = new Array(points.length).fill(true);
@@ -58,7 +66,7 @@ export function hampel(points, { halfWindow = 10, k = 3 } = {}) {
     if (win.length < 5) continue;
     const med = median(win);
     const mad = 1.4826 * median(win.map((v) => Math.abs(v - med)));
-    if (mad > 0 && Math.abs(points[i].v - med) > k * mad) keep[i] = false;
+    if (mad > 0 && Math.abs(points[i].v - med) > k * mad && Math.abs(points[i].v - beside(points, i)) > (k / 2) * mad) keep[i] = false;
   }
   return keep;
 }
@@ -79,7 +87,7 @@ export function iqrScreen(points, { halfWindow = 15, k = 1.5 } = {}) {
     const q1 = quantile(win, 0.25);
     const q3 = quantile(win, 0.75);
     const iqr = q3 - q1;
-    if (points[i].v < q1 - k * iqr || points[i].v > q3 + k * iqr) keep[i] = false;
+    if ((points[i].v < q1 - k * iqr || points[i].v > q3 + k * iqr) && Math.abs(points[i].v - beside(points, i)) > k * iqr) keep[i] = false;
   }
   return keep;
 }
@@ -183,6 +191,15 @@ export function loess(ts, ys, span = 30, at = ts) {
   });
 }
 
+/** True when a stretch starts low, peaks inside and comes back down, so both SOS and EOS can be read. */
+function risesAndFalls(points) {
+  const sm = loess(points.map((p) => p.t), points.map((p) => p.v), 25);
+  const peak = Math.max(...sm), low = Math.min(...sm);
+  const enough = peak - 0.3 * (peak - low);
+  const i = sm.indexOf(peak);
+  return i > 3 && i < sm.length - 4 && Math.min(...sm.slice(0, i)) < enough && Math.min(...sm.slice(i)) < enough;
+}
+
 /**
  * Split a series into growing seasons.
  * mode 'auto' cuts at prominent troughs (handles double cropping and
@@ -201,59 +218,94 @@ export function detectSeasons(points, { mode = 'auto', start = '01-01', minLengt
       const a = Date.UTC(y, mm - 1, dd) / DAY;
       const b = Date.UTC(y + 1, mm - 1, dd) / DAY - 1;
       if (b < t0 || a > t1) continue;
-      const n = points.filter((p) => p.t >= a && p.t <= b).length;
-      if (n < 8) continue;
+      const inside = points.filter((p) => p.t >= a && p.t <= b);
+      if (inside.length < 8) continue;
       const label = mm === 1 && dd === 1 ? String(y) : `${y}–${String(y + 1).slice(2)}`;
-      out.push({ t0: a, t1: b, label, complete: a >= t0 - 3 && b <= t1 + 3 });
+      out.push({ t0: a, t1: b, label, complete: risesAndFalls(inside) });
     }
     return out;
   }
 
   const grid = dailyGrid(points, 45);
-  const smooth = savgol(grid.y, 41, 2);
+  const half = 20;
+  const smooth = savgol(grid.y, 2 * half + 1, 2);
   const finite = smooth.filter(Number.isFinite);
   const amp = Math.max(...finite) - Math.min(...finite);
   if (!(amp > 0)) return [];
 
-  // candidate troughs: local minima of the smoothed series
+  // A trough only splits the record when it is deeper than the smoothed line can wander by
+  // chance: hazy or low-amplitude records would otherwise break into made-up seasons.
+  // Weather lasts for days, so the residuals' own persistence widens that margin.
+  const res = points.map((p) => p.v - smooth[Math.round(p.t) - grid.t[0]]);
+  const sigma = 1.4826 * median(res.map(Math.abs)) || 0;
+  let c0 = 0, c1 = 0;
+  for (let i = 1; i < res.length; i++) {
+    if (points[i].t - points[i - 1].t > 2 || !Number.isFinite(res[i] + res[i - 1])) continue;
+    const u = Math.max(-3 * sigma, Math.min(3 * sigma, res[i - 1])), v = Math.max(-3 * sigma, Math.min(3 * sigma, res[i]));
+    c0 += (u * u + v * v) / 2; c1 += u * v;
+  }
+  const rho = Math.min(0.8, Math.max(0, c0 ? c1 / c0 : 0));
+  const perWindow = Math.max(3, (points.length / finite.length) * (2 * half + 1));
+  const floor = 5.5 * sigma * Math.sqrt((2.25 / perWindow) * ((1 + rho) / (1 - rho)));
+
+  const last = smooth.length - 1;
   const minima = [];
-  for (let i = 1; i < smooth.length - 1; i++) {
+  for (let i = 1; i < last; i++) {
     const v = smooth[i];
     if (!Number.isFinite(v)) continue;
     let isMin = true;
-    for (let k = Math.max(0, i - 20); k <= Math.min(smooth.length - 1, i + 20); k++) {
-      if (Number.isFinite(smooth[k]) && smooth[k] < v) { isMin = false; break; }
+    for (let k = Math.max(0, i - half); k <= Math.min(last, i + half); k++) {
+      if (Number.isFinite(smooth[k]) && (smooth[k] < v || (smooth[k] === v && k < i))) { isMin = false; break; }
     }
     if (isMin) minima.push(i);
   }
-  // keep troughs separated by a real peak
-  const cuts = [0];
-  for (const i of minima) {
-    const prev = cuts[cuts.length - 1];
-    if (i - prev < minLength) {
-      if (prev !== 0 && smooth[i] < smooth[prev]) cuts[cuts.length - 1] = i;
-      continue;
+  const range = (a, b, sign) => { let m = -Infinity; for (let i = a; i <= b; i++) if (sign * smooth[i] > m) m = sign * smooth[i]; return sign * m; };
+
+  // Within one stretch, drop the shallowest trough again and again until every trough left has a
+  // real peak on both sides. A stretch still longer than 15 months is judged by its own amplitude
+  // (one very green year hides the others), and at last cut at its yearly low.
+  const split = (a, b) => {
+    const gate = Math.max(0.2 * (range(a, b, 1) - range(a, b, -1)), floor);
+    const cuts = minima.filter((i) => i > a && i < b);
+    while (cuts.length) {
+      let worst = -1, low = Infinity;
+      cuts.forEach((c, k) => {
+        const l = k ? cuts[k - 1] : a, r = k < cuts.length - 1 ? cuts[k + 1] : b;
+        let depth = Math.min(range(l, c, 1), range(c, r, 1)) - smooth[c];
+        if (c - l < (l === 0 ? minLength / 2 : minLength) || r - c < (r === last ? minLength / 2 : minLength)) depth = Math.min(depth, gate * 0.99);
+        if (depth < low) { low = depth; worst = k; }
+      });
+      if (low >= gate) break;
+      cuts.splice(worst, 1);
     }
-    const seg = smooth.slice(prev, i + 1).filter(Number.isFinite);
-    const peak = Math.max(...seg);
-    if (peak - Math.max(smooth[i], Number.isFinite(smooth[prev]) ? smooth[prev] : smooth[i]) > 0.2 * amp) cuts.push(i);
-    else if (smooth[i] < smooth[prev] && prev !== 0) cuts[cuts.length - 1] = i;
-  }
-  if (cuts[cuts.length - 1] !== smooth.length - 1) cuts.push(smooth.length - 1);
+    const LONG = 460;
+    if (!cuts.length && b - a > LONG) {
+      let c = -1;
+      for (let i = a + 240; i <= Math.min(b - 120, a + LONG); i++) if (Number.isFinite(smooth[i]) && (c < 0 || smooth[i] < smooth[c])) c = i;
+      if (c > 0) cuts.push(c);
+    }
+    if (!cuts.length) return [];
+    const edges = [a, ...cuts, b];
+    return edges.slice(1).flatMap((e, k) => [...(e - edges[k] > LONG ? split(edges[k], e) : []), ...(k < cuts.length ? [e] : [])]);
+  };
+  const cuts = [0, ...split(0, last), last];
 
   const seasons = [];
   for (let s = 0; s < cuts.length - 1; s++) {
     const a = grid.t[cuts[s]];
     const b = grid.t[cuts[s + 1]];
-    const seg = smooth.slice(cuts[s], cuts[s + 1] + 1).filter(Number.isFinite);
-    if (seg.length < 20) continue;
-    const peak = Math.max(...seg);
-    const lo = Math.min(seg[0], seg[seg.length - 1]);
-    if (peak - lo < 0.15 * amp) continue;
+    const seg = smooth.slice(cuts[s], cuts[s + 1] + 1);
+    const vals = seg.filter(Number.isFinite);
+    if (vals.length < 20) continue;
+    const peak = Math.max(...vals), low = Math.min(...vals);
+    if (peak - low < 0.15 * amp) continue;
     const peakIdx = seg.indexOf(peak);
-    const complete = seg[0] < peak - 0.3 * amp && seg[seg.length - 1] < peak - 0.3 * amp && peakIdx > 5 && peakIdx < seg.length - 5;
-    const ya = dayToDate(a).getUTCFullYear();
-    const yb = dayToDate(b).getUTCFullYear();
+    const complete = vals[0] < peak - 0.3 * (peak - low) && vals[vals.length - 1] < peak - 0.3 * (peak - low) && peakIdx > 5 && peakIdx < seg.length - 5;
+    // name the season after the year or years its green part falls in
+    const green = seg.map((v, i) => (v >= low + 0.3 * (peak - low) ? i : -1)).filter((i) => i >= 0);
+    const yp = dayToDate(a + peakIdx).getUTCFullYear();
+    const ya = Math.max(yp - 1, dayToDate(a + green[0]).getUTCFullYear());
+    const yb = Math.min(ya + 1, dayToDate(a + green[green.length - 1]).getUTCFullYear());
     const mon = dayToDate(a + peakIdx).toLocaleString('en', { month: 'short', timeZone: 'UTC' });
     seasons.push({ t0: a, t1: b, label: ya === yb ? `${ya}, peak ${mon}` : `${ya}–${String(yb).slice(2)}, peak ${mon}`, complete });
   }

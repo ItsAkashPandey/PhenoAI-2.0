@@ -23,6 +23,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: PhenoCam daily series
+        run: |
+          mkdir -p public/data/phenocam/series
+          git fetch --depth 1 origin phenocam-data
+          git archive FETCH_HEAD | tar -x -C public/data/phenocam/series
       - run: npm ci
       - run: npm test
       - run: npm run build

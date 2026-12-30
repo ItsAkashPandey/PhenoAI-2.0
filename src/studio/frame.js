@@ -194,6 +194,8 @@ function dock(spec) {
     slide(active === 'main' ? main : alt, d);
     if (!split) els.stage.querySelector('.stage-scroll').scrollTop = 0;
     dispatchEvent(new Event('resize'));
+    // on a phone the panel opens below the chart, out of sight
+    if (split && d && matchMedia('(max-width: 900px)').matches) alt.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
   bar.querySelector('.view-tabs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-tab]');
@@ -240,6 +242,8 @@ export function renderStepBar(host, steps, currentIndex, onPick) {
       <span class="dot">${s.done && i !== currentIndex ? I.check : s.locked ? I.lock : i + 1}</span>
       <span class="txt"><span class="lbl">${esc(s.label)}</span><span class="st">${esc(s.status || '')}</span></span>
     </button></li>`).join('')}</ol>`;
+  const now = host.querySelector('[aria-current]');
+  if (now && host.scrollWidth > host.clientWidth) host.scrollLeft = now.offsetLeft - (host.clientWidth - now.offsetWidth) / 2;
   host.querySelector('.stepbar').onclick = (e) => {
     const b = e.target.closest('button[data-i]');
     if (!b) return;

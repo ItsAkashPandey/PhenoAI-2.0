@@ -2,7 +2,7 @@ name: Refresh network data
 
 on:
   schedule:
-    - cron: '17 3 * * 1'   # PhenoCam mirror, Mondays
+    - cron: '17 3 * * 1'   # PhenoCam and MODIS, Mondays
     - cron: '41 4 * * *'   # station archive index, daily
   workflow_dispatch:
 
@@ -10,17 +10,30 @@ permissions:
   contents: write
   actions: write
 
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Mirror PhenoCam metadata and featured series
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: PhenoCam camera and ROI lists
         if: github.event.schedule != '41 4 * * *'
-        run: python tools/sync_phenocam.py
+        run: python tools/sync_phenocam.py --lists
+      - name: MODIS series of the stations
+        if: github.event.schedule != '41 4 * * *'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: node tools/sync_modis.mjs
       - name: Index the station image archive
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.ARCHIVE_AWS_ACCESS_KEY_ID }}
@@ -29,13 +42,38 @@ jobs:
         run: |
           if [ -n "$AWS_ACCESS_KEY_ID" ]; then python tools/build_archive_index.py; else echo "No archive credentials set; skipping."; fi
       - name: Commit changes
+        id: commit
         run: |
           git config user.name "phenoai-data-bot"
           git config user.email "phenoai-data-bot@users.noreply.github.com"
           git add public/data
           if git diff --cached --quiet; then echo "No changes."; exit 0; fi
           git commit -m "Refresh network data"
+          git pull --rebase
           git push
-          gh workflow run deploy.yml --ref main
+          echo "changed=1" >> "$GITHUB_OUTPUT"
+      # The daily series are 25 MB and change every week, so they live on a branch
+      # with a single commit instead of growing the history of main.
+      - name: PhenoCam daily series
+        id: series
+        if: github.event.schedule != '41 4 * * *'
+        run: |
+          S=public/data/phenocam/series
+          mkdir -p $S
+          if git fetch --depth 1 origin phenocam-data; then git archive FETCH_HEAD | tar -x -C $S; fi
+          python tools/sync_phenocam.py --series
+          cd $S
+          git init -q -b phenocam-data
+          git config user.name "phenoai-data-bot"
+          git config user.email "phenoai-data-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "PhenoCam daily series"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" phenocam-data
+          echo "changed=1" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Deploy
+        if: steps.commit.outputs.changed || steps.series.outputs.changed
+        run: gh workflow run deploy.yml --ref main
         env:
           GH_TOKEN: ${{ github.token }}

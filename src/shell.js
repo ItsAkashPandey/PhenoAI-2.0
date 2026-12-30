@@ -67,6 +67,17 @@ export function mountShell({ page, dark = false } = {}) {
   return nav;
 }
 
+// The next page starts loading when a link is hovered or pressed, and files already seen stay in the browser.
+addEventListener('load', () => {
+  if (HTMLScriptElement.supports?.('speculationrules')) {
+    const rules = document.createElement('script');
+    rules.type = 'speculationrules';
+    rules.textContent = JSON.stringify({ prefetch: [{ where: { and: [{ href_matches: `${asset('')}*` }, { not: { href_matches: `${asset('admin/')}*` } }] }, eagerness: 'moderate' }] });
+    document.head.append(rules);
+  }
+  if (import.meta.env.PROD) navigator.serviceWorker?.register(asset('sw.js')).catch(() => {});
+});
+
 /** Light dismiss for a modal <dialog>: closedby="any" where supported, a backdrop-click check elsewhere. */
 export function lightDismiss(dialog) {
   dialog.setAttribute('closedby', 'any');

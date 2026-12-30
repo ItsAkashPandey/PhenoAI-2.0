@@ -5,7 +5,8 @@ window, and writes:
   - public/data/stations/<id>.json   daily GCC/RCC/BCC/ExG summary (90th pct + mean)
   - public/demo/<id>/                 optional downsampled image subset + manifest.json
 
-The arithmetic mirrors src/engine/indices.js so browser and offline results agree.
+The arithmetic mirrors src/engine/indices.js and the frame rules mirror qualityFlags in
+src/engine/pixels.js, so browser and offline results agree.
 
     python tools/build_station_series.py --config tools/stations.local.json
 """
@@ -70,6 +71,10 @@ def measure(args):
         bright = tot / 3.0
         # share of clipped pixels: overexposure / snow / fog indicator
         clipped = float((px.max(axis=1) >= 250).mean())
+        # whole-frame values for the colour-fault and fog rules
+        mean = a.reshape(-1, 3).mean(axis=0)
+        hi, lo = a.max(axis=2), a.min(axis=2)
+        sat = float(((hi - lo) / np.maximum(hi, 1)).mean())
         gray = a.mean(axis=2)
         lap = gray[1:-1, 1:-1] * 4 - gray[:-2, 1:-1] - gray[2:, 1:-1] - gray[1:-1, :-2] - gray[1:-1, 2:]
         sharp = float(lap.var())
@@ -81,6 +86,9 @@ def measure(args):
             "bright": bright,
             "clip": clipped,
             "sharp": sharp,
+            "share": (mean / max(float(mean.sum()), 1e-6)).tolist(),
+            "sat": sat,
+            "contrast": float(gray.std()) / 255.0,
         }
     except Exception:
         return None
@@ -101,18 +109,28 @@ def build_series(st, workers):
     with ProcessPoolExecutor(max_workers=workers) as ex:
         results = list(ex.map(measure, [(f, st["roi"]) for _, f in picked], chunksize=16))
 
-    sharp_ref = float(np.median([r["sharp"] for r in results if r])) if any(results) else 0.0
+    found = [r for r in results if r]
+    share = np.median([r["share"] for r in found], axis=0)
+    sat_all = np.median([r["sat"] for r in found])
+    for r in found:
+        r["fault"] = bool((np.array(r["share"]) < 0.45 * share).any() or (sat_all > 0.08 and r["sat"] < 0.02))
+    good = [r for r in found if not r["fault"]]
+    sharp_ref, contrast_ref, sat_ref = (float(np.median([r[k] for r in good])) for k in ("sharp", "contrast", "sat"))
+    dropped = defaultdict(int)
     daily = defaultdict(list)
     for (ts, _), r in zip(picked, results):
         if r is None:
             continue
-        if r["bright"] < st.get("min_bright", 40) or r["clip"] > st.get("max_clip", 0.25):
-            continue
-        # blurred, fogged or mis-exposed frames: far below the site's typical sharpness
-        if r["sharp"] < st.get("blur_ratio", 0.35) * sharp_ref:
+        foggy = (r["contrast"] < 0.45 * contrast_ref and r["sat"] < 0.18) or (r["sat"] < 0.65 * sat_ref and r["sharp"] < 0.45 * sharp_ref)
+        why = ("colour fault" if r["fault"] else "dark" if r["bright"] < st.get("min_bright", 40)
+               else "overexposed" if r["clip"] > st.get("max_clip", 0.25)
+               else "blurred" if r["sharp"] < st.get("blur_ratio", 0.35) * sharp_ref else "fog" if foggy else None)
+        if why:
+            dropped[why] += 1
             continue
         daily[ts.date().isoformat()].append(r)
 
+    print(f"[{st['id']}] removed: {dict(dropped)}")
     dates = sorted(daily)
     out = {
         "id": st["id"],

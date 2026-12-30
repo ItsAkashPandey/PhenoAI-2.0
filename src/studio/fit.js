@@ -1,38 +1,51 @@
 // Step 5, Fit: seasons, outlier screen, competing curve models and parameters moved by hand.
 
-import { S, emit, runAnalysis, fmt, MODEL_COLORS } from './state.js';
+import { S, emit, fmt, MODEL_COLORS, keptItems, vegRois } from './state.js';
+import { runAnalysis, fitKey } from './fitting.js';
 import { record, beginEdit } from './history.js';
 import { MODELS, PARAMETRIC, evaluate, fitModel, errors } from '../engine/models.js';
 import { phenometrics } from '../engine/phenology.js';
 import { shiftMetrics, presmooth } from '../engine/analyze.js';
 import { inSeason } from '../engine/series.js';
 import { TimeChart } from '../charts/timechart.js';
-import { seriesFromTable } from './extract.js';
+import { ensureTable, seriesFromTable } from './extract.js';
 import { toast, esc, enhance } from '../shell.js';
 import { busyHTML, startOrbs, setBusy } from './orb.js';
 
-let focus = 0;
+let focus = 0; // the season shown
+let shown = null; // the project it belongs to
 let showAll = false;
 let chart = null;
 
 const MARK = { sos: ['SOS', '#15803d'], pos: ['POS', '#0f1211'], eos: ['EOS', '#c2621a'] };
 
-function optionsKey() {
-  return JSON.stringify([S.series?.label, S.series?.points.length, S.options]);
-}
+const seriesPoints = () => S.series.points.map(({ t, v }) => ({ t, v }));
+/** True when the analysis on hand belongs to the series and options as they are now. */
+export const analysisCurrent = () => !!S.analysis && !!S.series?.points.length && !(S.source === 'images' && S.dirty.measure) && S.analysis._key === fitKey(seriesPoints(), S.options);
 
-export async function ensureAnalysis(force = false, onProgress) {
+/** Resolves to the analysis, or to null when there is nothing to fit or a newer request took over. */
+export async function ensureAnalysis(onProgress) {
+  await ensureTable();
   if (S.source === 'images' && (!S.series || S.series.kind !== 'images' || S.dirty.analyze)) seriesFromTable();
   if (!S.series?.points.length) return null;
-  const key = optionsKey();
-  if (!force && S.analysis && S.analysis._key === key) return S.analysis;
-  const res = await runAnalysis(S.series.points.map(({ t, v }) => ({ t, v })), S.options, onProgress);
-  res._key = key;
-  S.analysis = res;
-  S.edits = {};
+  if (!analysisCurrent()) {
+    const points = seriesPoints(), options = S.options;
+    const key = fitKey(points, options);
+    const res = await runAnalysis(points, options, onProgress);
+    if (!res) return null;
+    res._key = key;
+    S.analysis = res;
+    S.edits = {};
+    if (shown !== S.key) { shown = S.key; focus = Math.max(0, res.seasons.findLastIndex((s) => s.complete)); }
+    if (S.restoredFit?.key === key) {
+      S.edits = S.restoredFit.edits || {};
+      res.seasons.forEach((s, i) => { s.chosen = S.restoredFit.chosen?.[i] ?? undefined; });
+    }
+    S.restoredFit = null;
+  }
   S.dirty.analyze = false;
-  focus = Math.min(focus, Math.max(0, res.seasons.length - 1));
-  return res;
+  focus = Math.min(focus, Math.max(0, S.analysis.seasons.length - 1));
+  return S.analysis;
 }
 
 /** The fit used for a season: the chosen model, with any hand edits applied. */
@@ -63,8 +76,8 @@ function drawChart(host) {
   const kept = a.points.filter((_, i) => a.keep[i]);
   const dropped = a.points.filter((_, i) => !a.keep[i]);
   const series = [
-    { id: 'obs', label: 'Daily value', kind: 'dots', r: 2.6, color: '#7f9a88', opacity: 0.85, points: kept, primary: true },
-    { id: 'drop', label: 'Screened out', kind: 'dots', r: 3, hollow: true, color: '#c2410c', points: dropped },
+    { id: 'obs', label: S.source === 'images' && S.window > 1 ? `${S.window}-day value` : 'Daily value', kind: 'dots', r: 2.6, color: '#7f9a88', opacity: 0.85, points: kept, primary: true },
+    { id: 'drop', label: 'Screened out', kind: 'dots', r: 3, hollow: true, edge: true, color: '#c2410c', points: dropped },
   ];
   const markers = [];
   a.seasons.forEach((s, si) => {
@@ -101,11 +114,11 @@ function compareTable(si) {
       const m = MODELS.find((x) => x.id === f.id);
       const shown = S.edits[`${si}|${f.id}`] || f;
       return `<tr class="${f.id === chosen ? 'best' : ''}"><td><label class="check" style="padding:0"><input type="radio" name="use" value="${f.id}" ${f.id === chosen ? 'checked' : ''} aria-label="Use ${m.name}"></label></td>
-        <td><span class="sw" style="background:${MODEL_COLORS[f.id]}"></span>${m.name}${shown.edited ? ' <span class="tag">edited</span>' : ''}${f.id === s.best ? ' <span class="tag">lowest AICc</span>' : ''}</td>
+        <td><span class="sw" style="background:${MODEL_COLORS[f.id]}"></span>${m.name}${shown.edited ? ' <span class="tag">edited</span>' : ''}${f.id === s.best ? ' <span class="tag">suggested</span>' : ''}</td>
         <td class="num">${fmt.n(shown.r2, 3)}</td><td class="num">${fmt.n(shown.rmse, 4)}</td><td class="num">${fmt.n(f.aicc - bestAicc, 1)}</td><td class="num">${fmt.n(f.k, 1)}</td>
         <td>${fmt.short(shown.metrics?.sos)}</td><td>${fmt.short(shown.metrics?.pos)}</td><td>${fmt.short(shown.metrics?.eos)}</td></tr>`;
     }).join('')}</tbody></table></div>
-    <p class="hint" style="margin-top:8px">A ΔAICc under 2 means the data cannot tell the two models apart.</p>`;
+    <p class="hint" style="margin-top:8px">A ΔAICc under 2 means the data cannot tell two models apart; the one with fewer parameters is then suggested. The spline bends to short-term noise, so it is suggested only when it fits clearly better.</p>`;
 }
 
 function estTable(si) {
@@ -172,13 +185,22 @@ function residualsDock(host) {
   ] });
 }
 
+function seasonSwitch(seasons) {
+  if (seasons.length < 2) return '';
+  const name = (s) => `${esc(s.label)}${s.complete ? '' : ' (partial)'}`;
+  return seasons.length > 4
+    ? `<select class="select" id="season" aria-label="Season" style="min-height:36px">${seasons.map((s, i) => `<option value="${i}" ${i === focus ? 'selected' : ''}>${name(s)}</option>`).join('')}</select>`
+    : `<div class="seg" id="season">${seasons.map((s, i) => `<button type="button" aria-pressed="${i === focus}" data-i="${i}">${name(s)}</button>`).join('')}</div>`;
+}
+
 export default {
   id: 'fit',
   label: 'Fit',
   locked: () => {
     if (S.source === 'series') return S.series?.points.length > 8 ? null : 'Too few days in the series';
     if (S.source !== 'images') return 'Load data first';
-    return S.table.length ? null : 'Extract an index first';
+    if (S.loading) return 'Images are still being read';
+    return !vegRois().length ? 'Draw or segment an area first' : !keptItems().length ? 'Every image was removed in Clean' : null;
   },
   status: () => (S.analysis?.seasons?.length ? `${S.analysis.seasons.length} season${S.analysis.seasons.length > 1 ? 's' : ''}` : ''),
   async render(ui) {
@@ -186,7 +208,7 @@ export default {
     const rerun = (label, fn) => { record(label, fn); S.analysis = null; emit('rerender'); };
     ui.panel({
       step: 4, total: ui.total, title: 'Fit curves',
-      hint: 'Every season is fitted with each model; the lowest AICc is used unless you pick another.',
+      hint: 'Every season is fitted with each model. The simplest curve that fits as well as the best one is used, unless you pick another.',
       tabs: [{ id: 'seasons', label: 'Seasons' }, { id: 'models', label: 'Models' }, { id: 'dates', label: 'Dates' }, { id: 'screen', label: 'Screen' }],
       back: ui.back,
       next: ui.nextStep('Continue to Phenology'),
@@ -218,8 +240,8 @@ export default {
             ${o.method === 'threshold' ? `<div class="sect"><h2 class="sect-title">Share of amplitude<span class="val">${Math.round(o.threshold * 100)}%</span></h2>
               <div class="seg fill" id="thr-pre">${[0.1, 0.2, 0.25, 0.5].map((v) => `<button type="button" aria-pressed="${o.threshold === v}" data-v="${v}">${v * 100}%</button>`).join('')}</div>
               <input class="range" type="range" id="thr" min="0.05" max="0.9" step="0.05" value="${o.threshold}" aria-label="Share of amplitude">
-              <p class="hint">PhenoAI offers 5, 10, 20, 25 and 50%; its case study used 20%.</p></div>` : ''}
-            <div class="sect"><label class="opt"><input class="switch" type="checkbox" id="unc" ${o.uncertainty ? 'checked' : ''}><span><b>Uncertainty</b><small>Residual bootstrap, 50 refits. Adds a 95% interval to SOS, POS and EOS.</small></span></label></div>`;
+              <p class="hint">PhenoAI offers 5, 10, 20, 25 and 50%; its case study used 20%. PhenoCam reports 10, 25 and 50%.</p></div>` : ''}
+            <div class="sect"><label class="opt"><input class="switch" type="checkbox" id="unc" ${o.uncertainty ? 'checked' : ''}><span><b>Uncertainty</b><small>Residual bootstrap, 100 refits. Adds a 95% interval to SOS, POS and EOS.</small></span></label></div>`;
           host.querySelectorAll('input[name=method]').forEach((r) => r.addEventListener('change', () => rerun('Change SOS and EOS method', () => { o.method = r.value; })));
           host.querySelector('#thr-pre')?.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) rerun('Change threshold', () => { o.threshold = +b.dataset.v; }); });
           host.querySelector('#thr')?.addEventListener('input', (e) => { host.querySelector('.sect-title .val').textContent = `${Math.round(e.target.value * 100)}%`; });
@@ -227,7 +249,7 @@ export default {
           host.querySelector('#unc').onchange = (e) => rerun(e.target.checked ? 'Add uncertainty' : 'Remove uncertainty', () => { o.uncertainty = e.target.checked; });
         } else {
           host.innerHTML = `
-            <div class="sect"><h2 class="sect-title">Outliers</h2><div class="opt-list">${[['mad', 'Hampel filter', 'Drops days more than 3 median absolute deviations from their neighbours.'], ['iqr', 'Interquartile range', 'Drops days outside 1.5 IQR of a moving window.'], ['none', 'Keep every day', '']].map(([v, l, d]) => `<label class="opt"><input type="radio" name="screen" value="${v}" ${o.screen === v ? 'checked' : ''}><span><b>${l}</b>${d ? `<small>${d}</small>` : ''}</span></label>`).join('')}</div></div>
+            <div class="sect"><h2 class="sect-title">Outliers</h2><div class="opt-list">${[['mad', 'Hampel filter', 'Drops values more than 3 median absolute deviations from their neighbours.'], ['iqr', 'Interquartile range', 'Drops days outside 1.5 IQR of a moving window.'], ['none', 'Keep every day', '']].map(([v, l, d]) => `<label class="opt"><input type="radio" name="screen" value="${v}" ${o.screen === v ? 'checked' : ''}><span><b>${l}</b>${d ? `<small>${d}</small>` : ''}</span></label>`).join('')}</div></div>
             <div class="sect"><h2 class="sect-title">Smooth before fitting</h2><div class="opt-list">${[['none', 'Off', 'Fit the daily values as they are.'], ['sg', 'Savitzky–Golay', 'Window 15 days, order 2, as in PhenoAI before the double logistic fit.']].map(([v, l, d]) => `<label class="opt"><input type="radio" name="pre" value="${v}" ${o.presmooth === v ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`).join('')}</div></div>`;
           host.querySelectorAll('input[name=screen]').forEach((r) => r.addEventListener('change', () => rerun('Change outlier screen', () => { o.screen = r.value; })));
           host.querySelectorAll('input[name=pre]').forEach((r) => r.addEventListener('change', () => rerun('Change smoothing', () => { o.presmooth = r.value; })));
@@ -236,12 +258,13 @@ export default {
     });
 
     chart = null;
-    if (!S.analysis || S.analysis._key !== optionsKey() || (S.source === 'images' && S.dirty.analyze)) {
-      ui.stage.innerHTML = busyHTML(`Fitting ${o.models.length} models`, 'Finding seasons');
+    if (S.source === 'images' && S.dirty.analyze && !S.dirty.measure && S.table.length) seriesFromTable();
+    if (!analysisCurrent()) {
+      ui.stage.innerHTML = busyHTML(`Fitting ${o.models.length} models`, S.source === 'images' && S.dirty.measure ? 'Measuring the area first' : 'Finding seasons');
       startOrbs(ui.stage, 64);
       ui.dock(null);
       try {
-        await ensureAnalysis(false, (pr) => setBusy(ui.stage, { detail: `${Math.round(pr * 100)}% done`, progress: pr }));
+        if (!await ensureAnalysis((pr) => setBusy(ui.stage, { detail: `${Math.round(pr * 100)}% done`, progress: pr }))) return;
       } catch (err) { toast(err.message, { error: true }); return; }
       if (S.step !== 4) return;
       emit('rerender');
@@ -256,12 +279,14 @@ export default {
     focus = Math.min(focus, a.seasons.length - 1);
     ui.stage.innerHTML = `<div class="stage-pad"><div class="sheet">
       <div class="sheet-top"><h2>${esc(S.series.label)}</h2>
-        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${a.seasons.length > 1 ? `<div class="seg" id="season">${a.seasons.map((s, i) => `<button type="button" aria-pressed="${i === focus}" data-i="${i}">${esc(s.label)}${s.complete ? '' : ' (partial)'}</button>`).join('')}</div>` : ''}
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${seasonSwitch(a.seasons)}
         <label class="check"><input type="checkbox" id="all" ${showAll ? 'checked' : ''}><span>Show every model</span></label></div></div>
+      ${a.seasons[focus].weak ? '<p class="note" style="margin-bottom:16px">The seasonal change is small next to the day-to-day scatter here, which is common in evergreen canopies. Read the dates together with their intervals.</p>' : ''}
       <div id="fit-chart"></div></div></div>`;
     enhance(ui.stage);
     drawChart(ui.stage.querySelector('#fit-chart'));
-    ui.stage.querySelector('#season')?.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { focus = +b.dataset.i; emit('rerender'); } });
+    ui.stage.querySelector('div#season')?.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { focus = +b.dataset.i; emit('rerender'); } });
+    ui.stage.querySelector('select#season')?.addEventListener('change', (e) => { focus = +e.target.value; emit('rerender'); });
     ui.stage.querySelector('#all').onchange = (e) => { showAll = e.target.checked; drawChart(ui.stage.querySelector('#fit-chart')); };
 
     const s = a.seasons[focus];

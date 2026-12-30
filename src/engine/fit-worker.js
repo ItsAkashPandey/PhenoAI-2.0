@@ -1,11 +1,10 @@
-import { analyze } from './analyze.js';
+import { prepare, fitSeason } from './analyze.js';
 
 self.onmessage = (e) => {
-  const { token, points, options } = e.data;
+  const { id, points, options, part, seed } = e.data;
   try {
-    const result = analyze(points, options, (p) => self.postMessage({ type: 'progress', token, progress: p }));
-    self.postMessage({ type: 'result', token, result });
+    self.postMessage({ id, result: part ? fitSeason(part, options, seed) : prepare(points, options) });
   } catch (err) {
-    self.postMessage({ type: 'error', token, error: String(err?.message || err) });
+    self.postMessage({ id, error: String(err?.message || err) });
   }
 };

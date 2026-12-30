@@ -13,3 +13,6 @@ tools/icons/out/
 # Firebase deploy settings with personal values
 infra/firebase/firebase.local.json
 infra/firebase/.firebaserc
+
+# Kept on the phenocam-data branch, added at build time
+public/data/phenocam/series/

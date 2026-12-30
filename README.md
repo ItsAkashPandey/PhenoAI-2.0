@@ -13,19 +13,25 @@ Browser version of [PhenoAI](https://github.com/ItsAkashPandey/phenoAI-package)
 | Step | What happens |
 |---|---|
 | Load | Stream a PhenoAI station archive by date range, drop a folder of your own frames, or open a daily series. Camera, image type (RGB, IR, NDVI, Color) and capture time come from the file name, EXIF as a fallback; frames from one capture are paired. |
-| Clean | Dark, overexposed, blurred, foggy and snowy frames flagged against the camera's own medians, or with the PhenoAI paper thresholds. Any frame can be kept or removed by hand. |
+| Clean | Frames with a colour fault and dark, overexposed, blurred, foggy or snowy frames flagged against the camera's own medians, or with the PhenoAI paper thresholds. Any frame can be kept or removed by hand. |
 | Area | Rectangles and polygons with handles, or segmentation in two steps: click the plants to include and the background or other species to exclude, and Segment Anything 2.1 (Hiera tiny, run in the browser with transformers.js on WebGPU or WebAssembly) outlines them; excess green with Otsu is the fallback. The mask is then split into k-means regions (k = 5 for forest, 20 for crops) and the central ones are suggested. White panel. Camera shifts are found by phase correlation between neighbouring frames and checked against the reference with a swipe or flicker view. |
 | Extract | GCC, RCC, BCC, ExG, GRVI, VCI, RGBVI, camera NDVI and decoded NDVI, raw and panel calibrated; daily 5th to 95th percentiles; optional 3, 5 or 15 day moving mean; Excel and CSV. |
-| Fit | Seven models ranked by AICc, automatic seasons for double cropping and cross-year seasons, parameter sliders with standard errors and intervals, residuals. |
+| Fit | Seven models compared by AICc, automatic seasons for double cropping and cross-year seasons, parameter sliders with standard errors and intervals, residuals. |
 | Phenology | Every phenophase with bootstrap intervals; ERA5, NASA POWER and MODIS (NDVI, EVI, GPP, LAI, FPAR, LST, ET) beside the curve with lag correlation; nearest AmeriFlux and PhenoCam sites. |
 
-Every edit can be undone with Ctrl+Z. The settings and results panels resize by dragging their edges.
+Every edit can be undone with Ctrl+Z. Projects, image measurements, fits and downloaded
+data are kept in the browser, so opening the same season again does not process it again. The settings and results panels resize by dragging their edges.
 
 ## Data the site carries
 
-- `public/data/phenocam/`: PhenoCam Network camera list, ROI list and one-day
-  summaries for a featured set of long records (`tools/sync_phenocam.py`,
-  weekly).
+- `public/data/phenocam/`: PhenoCam Network camera list (with the country of each
+  camera) and ROI list, refreshed weekly by `tools/sync_phenocam.py --lists`.
+- Branch `phenocam-data`: the daily GCC of every published PhenoCam ROI, one small
+  file each (`tools/sync_phenocam.py --series`). The build copies it into
+  `public/data/phenocam/series/`. For local work:
+  `git fetch origin phenocam-data && mkdir -p public/data/phenocam/series && git archive FETCH_HEAD | tar -x -C public/data/phenocam/series`
+- `public/data/modis/`: MODIS series at the tower stations (`tools/sync_modis.mjs`,
+  weekly). Other places are read from the ORNL DAAC service and kept in the browser.
 - `public/data/archive/`: an index of the tower-station image archive on S3,
   streamed through CloudFront (`tools/build_archive_index.py`, daily). See
   [infra/s3/README.md](infra/s3/README.md) for access.
@@ -39,7 +45,7 @@ Every edit can be undone with Ctrl+Z. The settings and results panels resize by 
 ```bash
 npm install
 npm run dev      # http://localhost:5173/PhenoAI-2.0/
-npm test         # engine tests (node:test)
+npm test         # engine, search and export tests (node:test)
 npm run build    # static site in dist/
 ```
 

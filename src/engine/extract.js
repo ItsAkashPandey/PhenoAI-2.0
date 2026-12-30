@@ -84,7 +84,7 @@ export function availableIndices(rows) {
 export const indexLabel = (k) => {
   const cal = k.endsWith('_cal');
   const base = INDEX_DEFS[k.replace(/_cal$/, '')];
-  return `${base?.name || k}${cal ? ' · panel-calibrated' : ''}`;
+  return `${base?.name || k}${cal ? ', panel calibrated' : ''}`;
 };
 
 /** PhenoCam-style one-day summary for every numeric index column. */

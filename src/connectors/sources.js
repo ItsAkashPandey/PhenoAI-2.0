@@ -3,26 +3,24 @@
 
 import { asset } from '../config.js';
 import { dayNumber } from '../engine/series.js';
-
+import { load, save, trim } from '../lib/store.js';
 import { fetchWithTimeout } from '../shell.js';
+import { MODIS, PRODUCTS, blocks, fetchFilled, settled, siteKey, toSeries } from './modis.js';
+
+export { MODIS };
 
 const memo = new Map(); // url -> promise, so the same request is never sent twice at once
 
-function getJSON(url, { cacheKey, ttlHours = 0, timeout = 20000 } = {}) {
+/** Fetch JSON. With `keep` (hours) the answer is also stored in the browser for that long. */
+function getJSON(url, { keep = 0, timeout = 20000 } = {}) {
   if (memo.has(url)) return memo.get(url);
   const p = (async () => {
-    if (cacheKey && ttlHours) {
-      try {
-        const hit = JSON.parse(localStorage.getItem(cacheKey) || 'null');
-        if (hit && Date.now() - hit.at < ttlHours * 3600e3) return hit.data;
-      } catch { /* storage unavailable */ }
-    }
+    const hit = keep ? await load('data', url, keep * 3600e3) : null;
+    if (hit) return hit;
     const res = await fetchWithTimeout(url, { timeout });
     if (!res.ok) throw new Error(`${new URL(url, location.href).host} answered ${res.status}.`);
     const data = await res.json();
-    if (cacheKey && ttlHours) {
-      try { localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), data })); } catch { /* quota */ }
-    }
+    if (keep) save('data', url, data).then(() => trim('data', 400));
     return data;
   })();
   memo.set(url, p);
@@ -30,19 +28,8 @@ function getJSON(url, { cacheKey, ttlHours = 0, timeout = 20000 } = {}) {
   return p;
 }
 
-/** Run async jobs with at most `lanes` at a time. */
-async function pool(jobs, lanes, onDone) {
-  const out = new Array(jobs.length);
-  let next = 0, done = 0;
-  await Promise.all(Array.from({ length: Math.min(lanes, jobs.length) }, async () => {
-    while (next < jobs.length) {
-      const i = next++;
-      out[i] = await jobs[i]();
-      onDone?.(++done / jobs.length);
-    }
-  }));
-  return out;
-}
+/** Past weather does not change; a period that ends near today still gets revised. */
+const keepFor = (endISO) => (Date.parse(endISO) < Date.now() - 60 * 864e5 ? 24 * 365 : 12);
 
 const km = (a, b) => {
   const r = Math.PI / 180;
@@ -61,17 +48,11 @@ export async function stationSeries(cameraId, index = 'gcc') {
 }
 
 // ---- PhenoCam Network -------------------------------------------------------
-export const PHENOCAM_VEG = {
-  AG: 'Agriculture', DB: 'Deciduous broadleaf', EN: 'Evergreen needleleaf', EB: 'Evergreen broadleaf',
-  DN: 'Deciduous needleleaf', GR: 'Grassland', SH: 'Shrubland', TN: 'Tundra', WL: 'Wetland',
-  MX: 'Mixed forest', UN: 'Understory', NV: 'Non-vegetated', XX: 'Other',
-};
-
 export async function phenocamCameras() {
   try {
     return await getJSON(asset('data/phenocam/cameras.json'));
   } catch {
-    const live = await getJSON('https://phenocam.nau.edu/api/cameras/?format=json&limit=5000', { cacheKey: 'pc-cams', ttlHours: 24 });
+    const live = await getJSON('https://phenocam.nau.edu/api/cameras/?format=json&limit=5000', { keep: 24 });
     return live.results.map((c) => ({
       id: c.Sitename, lat: c.Lat, lon: c.Lon, elev: c.Elev, active: c.active, first: c.date_first, last: c.date_last,
       veg: c.sitemetadata?.primary_veg_type, desc: c.sitemetadata?.site_description, flux: c.sitemetadata?.flux_sitenames,
@@ -83,13 +64,16 @@ export async function phenocamRois() {
   return getJSON(asset('data/phenocam/rois.json')).catch(() => []);
 }
 
-export async function phenocamMirrored() {
-  return getJSON(asset('data/phenocam/mirrored.json')).catch(() => ({ series: [] }));
+/** ROIs whose daily series is kept with the site: {roi: {first, last, days}}. */
+export async function phenocamReady() {
+  const index = await getJSON(asset('data/phenocam/series/index.json')).catch(() => ({}));
+  return new Map(Object.entries(index).filter(([, s]) => s.days));
 }
 
 export async function phenocamSeries(roi) {
   const s = await getJSON(asset(`data/phenocam/series/${roi}.json`));
-  return s.dates.map((d, i) => ({ t: dayNumber(d), v: s.gcc_90[i], n: s.n[i] }));
+  const t0 = dayNumber(s.start);
+  return s.gcc.flatMap((v, i) => (v ? [{ t: t0 + i, v: v / 1e5, n: s.n[i] }] : []));
 }
 
 export const phenocamLinks = (site, roi) => ({
@@ -100,9 +84,9 @@ export const phenocamLinks = (site, roi) => ({
 
 // ---- AmeriFlux --------------------------------------------------------------
 export async function amerifluxSites() {
-  const raw = await getJSON('https://amfcdn.lbl.gov/api/v1/site_display/AmeriFlux', { cacheKey: 'amf-sites', ttlHours: 72 });
+  const raw = await getJSON('https://amfcdn.lbl.gov/api/v1/site_display/AmeriFlux', { keep: 72 });
   return raw.map((s) => ({
-    id: s.SITE_ID, name: s.SITE_NAME?.replace(/_/g, ' '), country: s.COUNTRY,
+    id: s.SITE_ID, name: s.SITE_NAME?.replace(/_/g, ' '), country: s.COUNTRY === 'USA' ? 'United States' : s.COUNTRY,
     lat: +s.GRP_LOCATION?.LOCATION_LAT, lon: +s.GRP_LOCATION?.LOCATION_LONG, elev: +s.GRP_LOCATION?.LOCATION_ELEV,
     igbp: s.IGBP, began: s.TOWER_BEGAN, ended: s.TOWER_END, url: s.URL_AMERIFLUX || `https://ameriflux.lbl.gov/sites/siteinfo/${s.SITE_ID}`,
     kg: s.GRP_CLIM_AVG?.CLIMATE_KOEPPEN,
@@ -124,7 +108,7 @@ export async function weather(lat, lon, startISO, endISO) {
   const end = new Date(Math.min(Date.parse(endISO), Date.now() - 6 * 864e5)).toISOString().slice(0, 10);
   const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}`
     + `&start_date=${startISO}&end_date=${end}&daily=${WEATHER_VARS.map((v) => v.id).join(',')},temperature_2m_min,temperature_2m_max&timezone=auto`;
-  const d = await getJSON(url, { timeout: 30000 });
+  const d = await getJSON(url, { timeout: 30000, keep: keepFor(end) });
   const t = d.daily.time.map(dayNumber);
   const out = {};
   for (const key of Object.keys(d.daily)) {
@@ -145,56 +129,70 @@ export function gdd(tmin, tmax, base = 5, fromDay = -Infinity) {
   });
 }
 
-// ---- MODIS land products via the ORNL DAAC web service -----------------------
-export const MODIS = [
-  { id: 'ndvi', name: 'NDVI', long: 'MOD13Q1, 250 m, 16 days', product: 'MOD13Q1', band: '250m_16_days_NDVI', scale: 1e-4, step: 16, valid: [-2000, 10000] },
-  { id: 'evi', name: 'EVI', long: 'MOD13Q1, 250 m, 16 days', product: 'MOD13Q1', band: '250m_16_days_EVI', scale: 1e-4, step: 16, valid: [-2000, 10000] },
-  { id: 'gpp', name: 'GPP', long: 'MOD17A2HGF, 500 m, 8 days', product: 'MOD17A2HGF', band: 'Gpp_500m', scale: 1e-4 * 1000 / 8, step: 8, valid: [0, 30000], unit: 'g C m⁻² d⁻¹' },
-  { id: 'lai', name: 'LAI', long: 'MCD15A2H, 500 m, 8 days', product: 'MCD15A2H', band: 'Lai_500m', scale: 0.1, step: 8, valid: [0, 100] },
-  { id: 'fpar', name: 'FPAR', long: 'MCD15A2H, 500 m, 8 days', product: 'MCD15A2H', band: 'Fpar_500m', scale: 0.01, step: 8, valid: [0, 100] },
-  { id: 'lst', name: 'Land surface temperature, day', long: 'MOD11A2, 1 km, 8 days', product: 'MOD11A2', band: 'LST_Day_1km', scale: 0.02, offset: -273.15, step: 8, valid: [7500, 65535], unit: '°C' },
-  { id: 'et', name: 'Evapotranspiration', long: 'MOD16A2GF, 500 m, 8 days', product: 'MOD16A2GF', band: 'ET_500m', scale: 0.1 / 8, step: 8, valid: [0, 32700], unit: 'mm d⁻¹' },
-];
+// ---- MODIS land products -------------------------------------------------------
+/** Series of the featured stations ship with the site; everything else comes from the service. */
+async function modisSnapshot(lat, lon) {
+  const index = await getJSON(asset('data/modis/index.json')).catch(() => ({ sites: [] }));
+  const key = siteKey(lat, lon);
+  return index.sites.includes(key) ? getJSON(asset(`data/modis/${key}.json`)).catch(() => null) : null;
+}
 
-const modisDate = (d) => {
-  const y = d.getUTCFullYear();
-  const j = Math.floor((d - Date.UTC(y, 0, 1)) / 864e5) + 1;
-  return `A${y}${String(j).padStart(3, '0')}`;
-};
+const inFlight = new Map(); // NDVI and EVI, or LAI and FPAR, wait for the same block
+function modisBlock(product, lat, lon, block, key) {
+  if (!inFlight.has(key)) {
+    inFlight.set(key, fetchFilled(product, lat, lon, block)
+      .then(async (rows) => { await save('data', key, { rows, at: Date.now() }); return rows; })
+      .finally(() => inFlight.delete(key)));
+  }
+  return inFlight.get(key);
+}
 
+/**
+ * One MODIS variable at a point. Blocks already on hand are used at once and the rest are
+ * fetched side by side. Resolves to { points, cloudy, missing }; `missing` counts blocks
+ * the service could not deliver, which are asked for again next time.
+ */
 export async function modis(id, lat, lon, startISO, endISO, onProgress = () => {}) {
   const spec = MODIS.find((m) => m.id === id);
-  const chunkDays = spec.step * 9;
-  const start = new Date(startISO);
-  const end = new Date(Math.min(Date.parse(endISO), Date.now()));
-  const jobs = [];
-  for (let a = new Date(start); a < end; a = new Date(a.getTime() + chunkDays * 864e5)) {
-    const b = new Date(Math.min(a.getTime() + (chunkDays - 1) * 864e5, end.getTime()));
-    const url = `https://modis.ornl.gov/rst/api/v1/${spec.product}/subset?latitude=${lat}&longitude=${lon}`
-      + `&band=${spec.band}&startDate=${modisDate(a)}&endDate=${modisDate(b)}&kmAboveBelow=0&kmLeftRight=0`;
-    jobs.push(async () => {
-      const res = await fetchWithTimeout(url, { timeout: 30000, headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error(`The MODIS service answered ${res.status}.`);
-      return res.json();
-    });
+  const start = dayNumber(startISO), end = Math.min(dayNumber(endISO), Date.now() / 864e5);
+  const need = blocks(PRODUCTS[spec.product].step, start, end);
+  const site = siteKey(lat, lon);
+  const snap = (await modisSnapshot(lat, lon))?.products[spec.product] || {};
+  const rows = [];
+  let done = 0, error = null, missing = 0;
+  const queue = [];
+  for (const b of need) {
+    const kept = await load('data', `modis|${spec.product}|${site}|${b.from}`);
+    const best = (kept?.rows.length || 0) > (snap[b.from]?.length || 0) ? kept.rows : snap[b.from];
+    const fresh = kept && Date.now() - kept.at < 3 * 864e5;
+    // composites appear about ten days after they end, so a block that holds all it can is not asked for again
+    const due = b.days.filter((d) => d + PRODUCTS[spec.product].step + 12 < Date.now() / 864e5).length;
+    if (best && (settled(spec.product, b, best) || best.length >= due || fresh)) { rows.push(...best); done++; } else if (kept && fresh) done++;
+    else queue.push([b, best]);
   }
-  const parts = await pool(jobs, 3, onProgress);
-  const out = [];
-  for (const d of parts) {
-    for (const s of d.subset || []) {
-      const raw = s.data?.[0];
-      if (raw == null || raw < spec.valid[0] || raw > spec.valid[1]) continue;
-      out.push({ t: dayNumber(s.calendar_date) + spec.step / 2, v: raw * spec.scale + (spec.offset || 0) });
+  onProgress(done / need.length);
+  await Promise.all(Array.from({ length: Math.min(6, queue.length) }, async () => {
+    while (queue.length) {
+      const [b, best] = queue.shift();
+      try {
+        rows.push(...await modisBlock(spec.product, lat, lon, b, `modis|${spec.product}|${site}|${b.from}`));
+      } catch (err) {
+        error = err;
+        if (best) rows.push(...best); else missing++;
+      }
+      onProgress(++done / need.length);
     }
-  }
-  return out.sort((x, y) => x.t - y.t);
+  }));
+  const { points, cloudy } = toSeries(spec, rows.filter((r) => r[0] >= start - PRODUCTS[spec.product].step && r[0] <= end).sort((a, b) => a[0] - b[0]));
+  if (!points.length) throw error || new Error(cloudy ? `All ${cloudy} composites in this period are cloudy.` : `${spec.name} has no data for this place and period.`);
+  return { points, cloudy, missing };
 }
 
 // ---- NASA POWER: daily agro-climate at a point (MERRA-2 and CERES) ------------
 export const POWER_VARS = [
   { id: 'T2M', name: 'Air temperature', unit: '°C' },
   { id: 'PRECTOTCORR', name: 'Precipitation', unit: 'mm', bars: true },
-  { id: 'ALLSKY_SFC_PAR_TOT', name: 'Photosynthetically active radiation', unit: 'W m⁻²' },
+  { id: 'ALLSKY_SFC_PAR_TOT', name: 'Photosynthetically active radiation', unit: 'MJ m⁻²' },
   { id: 'ALLSKY_SFC_SW_DWN', name: 'Solar radiation', unit: 'MJ m⁻²' },
   { id: 'RH2M', name: 'Relative humidity', unit: '%' },
   { id: 'GWETROOT', name: 'Root-zone soil wetness', unit: '0 to 1' },
@@ -205,7 +203,7 @@ export async function power(lat, lon, startISO, endISO) {
   const ymd = (x) => x.replace(/-/g, '');
   const url = `https://power.larc.nasa.gov/api/temporal/daily/point?parameters=${POWER_VARS.map((v) => v.id).join(',')}&community=AG`
     + `&longitude=${lon.toFixed(4)}&latitude=${lat.toFixed(4)}&start=${ymd(startISO)}&end=${ymd(end)}&format=JSON`;
-  const d = await getJSON(url, { timeout: 40000 });
+  const d = await getJSON(url, { timeout: 40000, keep: keepFor(end) });
   const par = d.properties?.parameter || {};
   const out = {};
   for (const v of POWER_VARS) {
@@ -224,6 +222,6 @@ export async function nearby(lat, lon, { limit = 5 } = {}) {
 }
 
 export async function elevation(lat, lon) {
-  const d = await getJSON(`https://api.open-meteo.com/v1/elevation?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}`, { timeout: 10000 });
+  const d = await getJSON(`https://api.open-meteo.com/v1/elevation?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}`, { timeout: 10000, keep: 24 * 365 });
   return d.elevation?.[0] ?? null;
 }

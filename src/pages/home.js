@@ -525,8 +525,8 @@ function dataList() {
     ['weather', 'ERA5 reanalysis', 'Daily air temperature, precipitation, shortwave radiation, VPD, reference ET₀ and soil moisture.', 'Open-Meteo'],
     ['sun', 'NASA POWER', 'Daily PAR, solar radiation, relative humidity and root-zone soil wetness.', 'NASA Langley'],
     ['satellite', 'MODIS', 'NDVI, EVI, GPP, LAI, FPAR, land surface temperature and ET for the site pixel.', 'ORNL DAAC'],
-    ['camera', 'PhenoCam Network', '1,095 camera sites; daily GCC series for 55 regions of interest ready to fit.', 'Northern Arizona University'],
-    ['tower', 'AmeriFlux', '860 eddy covariance towers, with the nearest to your site listed by distance.', 'Berkeley Lab'],
+    ['camera', 'PhenoCam Network', 'Over 1,000 cameras in 36 countries, searchable by crop, species and country, with daily GCC series ready to fit.', 'Northern Arizona University'],
+    ['tower', 'AmeriFlux', 'More than 850 eddy covariance towers, with the nearest to your site listed by distance.', 'Berkeley Lab'],
     ['stack', 'Station archive', 'RGB, IR and NDVI images from the PhenoAI towers, streamed by date range.', 'Amazon S3'],
   ];
   document.querySelector('#data-list').innerHTML = rows.map(([icon, name, what, who]) => `<li>

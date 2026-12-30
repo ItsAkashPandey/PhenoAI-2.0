@@ -27,11 +27,12 @@ export function colourIndices(rgb, mask) {
 export function quality(rgb, w, h) {
   const n = w * h;
   const gray = new Float32Array(n);
-  let sum = 0, sum2 = 0, clip = 0, snow = 0, sat = 0;
+  let sum = 0, sum2 = 0, clip = 0, snow = 0, sat = 0, sr = 0, sg = 0, sb = 0;
   for (let i = 0, p = 0; i < n; i++, p += 3) {
     const r = rgb[p], g = rgb[p + 1], b = rgb[p + 2];
     const v = 0.299 * r + 0.587 * g + 0.114 * b;
     gray[i] = v; sum += v; sum2 += v * v;
+    sr += r; sg += g; sb += b;
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
     const s = mx ? (mx - mn) / mx : 0;
     sat += s;
@@ -39,6 +40,7 @@ export function quality(rgb, w, h) {
     if (mx > 200 && s < 0.12) snow++;
   }
   const mean = sum / n;
+  const tot = sr + sg + sb || 1;
   let lap = 0, lap2 = 0, m = 0;
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
@@ -54,24 +56,40 @@ export function quality(rgb, w, h) {
     saturation: sat / n,
     clipped: clip / n,
     snow: snow / n,
+    red: sr / tot, green: sg / tot, blue: sb / tot,
   };
 }
 
-/** Flag frames against the series' own typical values, so one rule fits many cameras. */
-export function qualityFlags(metrics, rules = {}) {
-  const r = { dark: 45, clipped: 0.25, blurRatio: 0.35, fogRatio: 0.45, snow: 0.3, ...rules };
-  const med = (k) => {
-    const s = metrics.map((m) => m[k]).filter(Number.isFinite).sort((a, b) => a - b);
+export const RULES = { dark: 45, clipped: 0.25, blurRatio: 0.35, fogRatio: 0.45, snow: 0.3, castRatio: 0.45 };
+
+/**
+ * Flag frames against the series' own typical values, so one rule fits many cameras.
+ * Frames with a colour fault (a channel lost in the sensor or in transfer, or a night-mode
+ * grey frame) are found first and kept out of those typical values.
+ */
+export function qualityFlags(metrics, rules = {}, { colour = true } = {}) {
+  const r = { ...RULES, ...rules };
+  const med = (list, k) => {
+    const s = list.map((m) => m[k]).filter(Number.isFinite).sort((a, b) => a - b);
     return s[Math.floor(s.length / 2)] || 0;
   };
-  const sharpRef = med('sharpness');
-  const contrastRef = med('contrast');
-  return metrics.map((m) => {
+  const share = Object.fromEntries(['red', 'green', 'blue'].map((k) => [k, med(metrics, k)]));
+  const satAll = med(metrics, 'saturation');
+  const cast = metrics.map((m) => colour && m.red != null && m.brightness >= r.dark / 2
+    && (['red', 'green', 'blue'].some((k) => m[k] < r.castRatio * share[k]) || (satAll > 0.08 && m.saturation < 0.02)));
+  const good = metrics.filter((_, i) => !cast[i]);
+  const sharpRef = med(good, 'sharpness');
+  const contrastRef = med(good, 'contrast');
+  const satRef = med(good, 'saturation');
+  return metrics.map((m, i) => {
     const flags = [];
+    if (cast[i]) flags.push('cast');
     if (m.brightness < r.dark) flags.push('dark');
     if (m.clipped > r.clipped) flags.push('overexposed');
     if (m.sharpness < r.blurRatio * sharpRef) flags.push('blurred');
-    if (m.contrast < r.fogRatio * contrastRef && m.saturation < 0.18) flags.push('fog');
+    // haze washes out colour and fine detail together, often before overall contrast drops
+    const washed = m.saturation < 0.65 * satRef && m.sharpness < r.fogRatio * sharpRef;
+    if (!cast[i] && ((m.contrast < r.fogRatio * contrastRef && m.saturation < 0.18) || (colour && washed))) flags.push('fog');
     if (m.snow > r.snow) flags.push('snow');
     return flags;
   });
@@ -230,19 +248,6 @@ export function suggestRegions(clusters, k) {
     .sort((a, b) => b.score - a.score)
     .slice(0, want)
     .map((c) => c.id);
-}
-
-/** Older helper kept for the auto-detect button: vegetation then k spatial zones. */
-export function autoRois(rgb, w, h, k = 3) {
-  const { mask, threshold } = vegetationMask(rgb, w, h);
-  if (k <= 1) return { vegetation: mask, zones: [], threshold };
-  const { labels, clusters } = kmeansRegions(mask, rgb, w, h, k, { colourWeight: 0 });
-  const zones = clusters.filter((c) => c.share > 0.01).map((c) => {
-    const m = new Uint8Array(w * h);
-    for (let i = 0; i < m.length; i++) if (labels[i] === c.id) m[i] = 1;
-    return { mask: m, share: c.share, centre: [c.cx, c.cy] };
-  }).sort((a, b) => a.centre[1] - b.centre[1]);
-  return { vegetation: mask, zones, threshold };
 }
 
 export function encodeMask(mask) {

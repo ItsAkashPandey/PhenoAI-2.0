@@ -19,7 +19,12 @@
         <h1 class="ex-title">Phenocams and flux towers</h1>
         <label class="ex-search"><span class="sr">Search sites</span>
           <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m13.5 13.5 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          <input id="q" type="search" placeholder="Site, code, species or country" autocomplete="off" /></label>
+          <input id="q" type="search" placeholder="Crop, species, country or site code" autocomplete="off" spellcheck="false" enterkeyhint="search" /></label>
+        <div class="ex-filters">
+          <label><span class="sr">Land cover</span><select class="select" id="cover"><option value="">All land cover</option></select></label>
+          <label><span class="sr">Country</span><select class="select" id="country"><option value="">All countries</option></select></label>
+        </div>
+        <p class="sr" role="status" id="found"></p>
         <div class="ex-layers" role="group" aria-label="Layers">
           <button class="chip" type="button" aria-pressed="true" data-layer="stations"><span class="mk st"></span>PhenoAI <span class="num" id="n-st"></span></button>
           <button class="chip" type="button" aria-pressed="true" data-layer="phenocam"><span class="mk pc"></span>PhenoCam <span class="num" id="n-pc"></span></button>

@@ -3,12 +3,12 @@
 // outlines them, then split that mask into k-means regions as in the PhenoAI papers and
 // pick the regions. Mark the white panel. Areas follow camera shifts found by phase correlation.
 
-import { S, emit, ask, keptItems, fmt, PALETTE, vegRois } from './state.js';
+import { S, emit, on, ask, keptItems, fmt, PALETTE, vegRois } from './state.js';
 import { record, beginEdit } from './history.js';
 import { decodeMask, encodeMask } from '../engine/pixels.js';
 import { viewSegments, smoothShifts } from '../engine/vision.js';
 import { TimeChart } from '../charts/timechart.js';
-import { thumbUrl, fullUrl } from './files.js';
+import { thumbUrl, fullUrl, pixelSource } from './files.js';
 import { toast, esc, I, shake, enhance } from '../shell.js';
 import { busyHTML, startOrbs, setBusy } from './orb.js';
 
@@ -38,10 +38,16 @@ let showOverlay = true;
 let playing = 0;
 let fullTimer = 0;
 let shiftBusy = false;
+let wrapSize = null;
 let cmp = { id: null, mode: 'swipe', x: 0.5, timer: 0 };
 
 // Segment Anything lives in its own worker, created on first use
 const sam = { worker: null, ready: false, key: null, mask: null, w: 0, h: 0, busy: false, queued: false, device: '', loading: null, seq: 0, pending: new Map(), canvas: null, source: null };
+
+on('project', () => {
+  Object.assign(sam, { key: null, mask: null, canvas: null, source: null, pointsKey: null, loading: null });
+  seg = null; selId = null; draft = null; drag = null; frameIdx = null; hidden = new Set(); cmp.id = null; tab = 'draw';
+});
 
 const panelRoi = () => S.rois.find((r) => r.kind === 'panel');
 const nextId = () => `r${Math.random().toString(36).slice(2, 7)}`;
@@ -481,7 +487,9 @@ function bindViewer() {
   });
 }
 
-function bump(roi) { roi.version = (roi.version || 1) + 1; S.dirty.measure = true; }
+// versions never repeat, so an undone shape cannot be mistaken for a later one
+let edits = Date.now();
+function bump(roi) { roi.version = ++edits; S.dirty.measure = true; }
 
 function resizeRect(d, p) {
   const [ox0, oy0] = d.orig[0], [ox1, oy1] = d.orig[2];
@@ -558,9 +566,11 @@ async function checkShifts() {
   const fr = frames();
   if (fr.length < 6 || !refItem()) return;
   shiftBusy = true;
+  const project = S.items;
   if (ui?.dockApi?.tab() === 'shift') ui.dockApi.redraw();
   try {
     const res = await ask('register', { refId: S.refId, ids: fr.map((i) => i.id) });
+    if (!project.includes(S.items[0])) { shiftBusy = false; return; } // another project was opened meanwhile
     const t = new Map(fr.map((i) => [i.id, i.time]));
     S.shifts = smoothShifts(res.shifts.map((s) => ({ ...s, raw: [s.dx, s.dy], time: t.get(s.id) })).sort((a, b) => a.time - b.time), 1, 5);
     S.views = viewSegments(S.shifts);
@@ -615,7 +625,7 @@ async function startSam() {
   sam.loading = { label: sam.ready ? 'Encoding the frame' : 'Downloading the model', detail: '', progress: sam.ready ? null : 0 };
   renderPanelBody();
   try {
-    const m = await samAsk('embed', { key: S.refId, src: ref.file || ref.url }, (p) => {
+    const m = await samAsk('embed', { key: S.refId, src: pixelSource(ref) }, (p) => {
       if (p.type === 'progress') sam.loading = { label: 'Downloading the model', detail: `${Math.round(p.loaded / 1e6)} of ${Math.round(p.total / 1e6)} MB`, progress: p.loaded / p.total };
       else sam.loading = { label: p.label, detail: 'Once per frame, a few seconds', progress: null };
       busyBox();
@@ -665,7 +675,7 @@ async function greenMask() {
   const btn = ui.panelBody.querySelector('#exg');
   if (btn) btn.disabled = true;
   try {
-    const r = await ask('segment', { src: ref.file || ref.url, width: 320, maskOnly: true });
+    const r = await ask('segment', { src: pixelSource(ref), width: 320, maskOnly: true });
     Object.assign(sam, { mask: r.mask, w: r.w, h: r.h, canvas: null, source: 'exg' });
     seg = null;
     toast(`Excess green: ${(r.share * 100).toFixed(1)}% of the frame is vegetation.`);
@@ -683,7 +693,7 @@ async function runKmeans() {
   if (box) { box.innerHTML = busyHTML('Splitting into regions', `k = ${S.seg.k}`); box.firstElementChild.classList.add('inline'); startOrbs(box, 32); }
   const mask = sam.mask.slice();
   try {
-    const res = await ask('segment', { src: ref.file || ref.url, width: 320, mask, maskW: sam.w, maskH: sam.h, k: S.seg.k, colourWeight: S.seg.colourWeight }, [mask.buffer]);
+    const res = await ask('segment', { src: pixelSource(ref), width: 320, mask, maskW: sam.w, maskH: sam.h, k: S.seg.k, colourWeight: S.seg.colourWeight }, [mask.buffer]);
     seg = { ...res, refId: S.refId };
     record('Split into regions', () => { S.seg.picked = res.suggested.slice(); });
   } catch (err) {
@@ -912,7 +922,9 @@ function shiftView(host) {
   enhance(host);
   const ch = new TimeChart(host.querySelector('#shift-chart'), { height: 240, yLabel: 'Shift, % of width', yFormat: (v) => v.toFixed(1) });
   const strong = S.shifts.filter((s) => !s.weak), weak = S.shifts.filter((s) => s.weak);
+  const still = S.shifts.every((s) => [...s.raw, s.dx, s.dy].every((v) => Math.abs(pct(v)) < 1));
   ch.update({
+    yDomain: still ? [-1, 1] : null,
     series: [
       { id: 'rx', label: 'Horizontal, per frame', kind: 'dots', r: 2.4, color: '#0f6b3a', opacity: 0.55, points: strong.map((s) => ({ t: s.time, v: pct(s.raw[0]) })), primary: true },
       { id: 'ry', label: 'Vertical, per frame', kind: 'dots', r: 2.4, color: '#c2621a', opacity: 0.55, points: strong.map((s) => ({ t: s.time, v: pct(s.raw[1]) })) },
@@ -1071,7 +1083,7 @@ export default {
     const n = vegRois().length;
     return n ? `${n} area${n > 1 ? 's' : ''}${panelRoi() ? ', panel' : ''}` : '';
   },
-  leave() { if (playing) cancelAnimationFrame(playing); playing = 0; clearInterval(cmp.timer); clearTimeout(fullTimer); ui = null; },
+  leave() { if (playing) cancelAnimationFrame(playing); playing = 0; clearInterval(cmp.timer); clearTimeout(fullTimer); wrapSize?.disconnect(); ui = null; },
   render(u) {
     if (!S.refId || !S.items.find((i) => i.id === S.refId && !i.excluded)) {
       const fr = frames();
@@ -1095,7 +1107,9 @@ export default {
     if (tab === 'draw' && u.dir !== 0) tool = S.rois.length ? 'select' : 'rect';
     railFor();
     ui.img.addEventListener('load', fit);
-    new ResizeObserver(fit).observe(ui.wrap);
+    wrapSize?.disconnect();
+    wrapSize = new ResizeObserver(fit);
+    wrapSize.observe(ui.wrap);
     bindViewer();
     if (cur) sharpen(cur);
     ui.film.querySelector('input').addEventListener('input', (e) => setFrame(+e.target.value));
@@ -1130,6 +1144,6 @@ export default {
     });
     if (tab === 'segment' && sam.ready && !samReady() && !sam.loading) startSam();
     else if (tab === 'segment' && samReady() && JSON.stringify(S.seg.points) !== sam.pointsKey) decodeSam();
-    if (!S.shifts && frames().length >= 6) checkShifts();
+    if (!S.shifts && !shiftBusy && frames().length >= 6) checkShifts();
   },
 };

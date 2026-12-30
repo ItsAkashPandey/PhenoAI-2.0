@@ -1,6 +1,6 @@
 // Phenological transition dates from a fitted seasonal curve on a daily grid.
 
-import { fitModel } from './models.js';
+import { refit } from './models.js';
 import { mulberry32, quantile } from './linalg.js';
 
 function crossing(x, y, from, to, target) {
@@ -55,8 +55,16 @@ export function phenometrics(gridX, gridY, { method = 'threshold', threshold = 0
   for (let i = 0; i <= ip; i++) if (gridY[i] < baseS) baseS = gridY[i];
   for (let i = ip; i < n; i++) if (gridY[i] < baseA) baseA = gridY[i];
   const amp = peak - Math.min(baseS, baseA);
+  // a flat-topped curve has no single highest day: take the middle of the top 1%
+  let pa = ip, pb = ip;
+  while (pa > 0 && gridY[pa - 1] >= peak - 0.01 * amp) pa--;
+  while (pb < n - 1 && gridY[pb + 1] >= peak - 0.01 * amp) pb++;
+  // a side of the season counts only when the curve comes well down on it; otherwise the record
+  // starts after green-up or ends before senescence and there is no date to report
+  const hasSpring = peak - baseS >= 0.3 * amp;
+  const hasAutumn = peak - baseA >= 0.3 * amp;
   const d1 = derivative(gridY);
-  const out = { pos: gridX[ip], peak, baseSpring: baseS, baseAutumn: baseA, amplitude: amp };
+  const out = { pos: (gridX[pa] + gridX[pb]) / 2, peak, baseSpring: baseS, baseAutumn: baseA, amplitude: amp };
 
   const iRise = argExtreme(d1, 0, ip, 1);
   const iFall = argExtreme(d1, ip, n - 1, -1);
@@ -70,8 +78,14 @@ export function phenometrics(gridX, gridY, { method = 'threshold', threshold = 0
     const d2 = derivative(d1);
     const K = d2.map((v, i) => v / (1 + d1[i] ** 2) ** 1.5);
     const dK = derivative(K);
-    const springMax = localExtrema(dK, 1, ip, 1).filter((i) => dK[i] > 0);
-    const autumnMin = localExtrema(dK, ip, n - 2, -1).filter((i) => dK[i] < 0);
+    // the flat ends of a fitted curve carry tiny ripples, and the last differences there are one-sided
+    const strong = (idx, sign) => {
+      const inner = idx.filter((i) => i > 3 && i < n - 4 && sign * dK[i] > 0);
+      const top = Math.max(0, ...inner.map((i) => sign * dK[i]));
+      return inner.filter((i) => sign * dK[i] > 0.05 * top);
+    };
+    const springMax = strong(localExtrema(dK, 1, ip, 1), 1);
+    const autumnMin = strong(localExtrema(dK, ip, n - 2, -1), -1);
     out.greenup = springMax.length ? gridX[springMax[0]] : null;
     out.maturity = springMax.length > 1 ? gridX[springMax[springMax.length - 1]] : null;
     out.senescence = autumnMin.length ? gridX[autumnMin[0]] : null;
@@ -86,12 +100,14 @@ export function phenometrics(gridX, gridY, { method = 'threshold', threshold = 0
     out.thresholdValueSpring = ts;
     out.thresholdValueAutumn = ta;
   }
+  if (!hasSpring) for (const k of ['sos', 'greenup', 'maturity']) if (k in out) out[k] = null;
+  if (!hasAutumn) for (const k of ['eos', 'senescence', 'dormancy']) if (k in out) out[k] = null;
   // every standard amplitude level, as in PhenoCam transition-date products
   out.levels = {};
   for (const lv of [0.1, 0.25, 0.5, 0.75, 0.9]) {
     out.levels[Math.round(lv * 100)] = {
-      up: crossing(gridX, gridY, 0, ip, baseS + lv * (peak - baseS)),
-      down: crossing(gridX, gridY, n - 1, ip, baseA + lv * (peak - baseA)),
+      up: hasSpring ? crossing(gridX, gridY, 0, ip, baseS + lv * (peak - baseS)) : null,
+      down: hasAutumn ? crossing(gridX, gridY, n - 1, ip, baseA + lv * (peak - baseA)) : null,
     };
   }
   out.los = out.sos != null && out.eos != null ? out.eos - out.sos : null;
@@ -110,7 +126,7 @@ export function phenometrics(gridX, gridY, { method = 'threshold', threshold = 0
 }
 
 /** Residual bootstrap for date uncertainty. */
-export function bootstrap(modelId, x, y, fit, opts, iterations = 60, seed = 7) {
+export function bootstrap(modelId, x, y, fit, opts, iterations = 100, seed = 7) {
   const rand = mulberry32(seed);
   const res = y.map((v, i) => v - fit.fitted[i]).filter(Number.isFinite);
   if (res.length < 8) return null;
@@ -118,7 +134,7 @@ export function bootstrap(modelId, x, y, fit, opts, iterations = 60, seed = 7) {
   const draws = Object.fromEntries(keys.map((k) => [k, []]));
   for (let b = 0; b < iterations; b++) {
     const yb = fit.fitted.map((v) => v + res[Math.floor(rand() * res.length)]);
-    const fb = fitModel(modelId, x, yb);
+    const fb = refit(modelId, x, yb, fit);
     if (!fb) continue;
     const pm = phenometrics(fb.gridX, fb.gridY, opts);
     if (!pm) continue;

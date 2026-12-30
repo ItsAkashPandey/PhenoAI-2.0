@@ -1,15 +1,17 @@
 // Shared Studio state, the two workers and small helpers used by every step.
 
 import { DEFAULTS } from '../engine/analyze.js';
+import { RULES } from '../engine/pixels.js';
 
 export const S = {
+  key: null, // names this project in the browser's own storage
   name: 'Untitled season',
   site: { name: '', lat: null, lon: null },
   source: null, // 'images' | 'series'
   items: [], // images: {id, name, path, file|url, camera, type, time, timeSource, w, h, quality, whole, flags, excluded, manual}
   camera: null,
   hours: [10, 14],
-  exclude: { dark: true, overexposed: true, blurred: true, fog: true, snow: false },
+  exclude: { cast: true, dark: true, overexposed: true, blurred: true, fog: true, snow: false },
   rois: [],
   refId: null,
   follow: true,
@@ -21,18 +23,21 @@ export const S = {
   index: 'gcc',
   roiId: null,
   stat: 'p90',
-  agg: 1,
+  window: 3, // days per value; three is the PhenoCam standard
+  agg: 1, // moving mean over this many days
   series: null, // {label, points:[{t,v,n}], kind}
   seriesTable: null,
   analysis: null,
   options: { ...DEFAULTS },
   edits: {}, // `${season}|${model}` -> params moved by hand
+  gddBase: 5,
+  modisPick: 'ndvi',
   context: { weather: null, power: null, modis: {}, file: null, layer: null },
   step: 0,
   dirty: { measure: true, analyze: true },
   loading: null, // {label, done, total} while something long runs
   seg: { stage: 'mark', points: [], k: 5, colourWeight: 0.25, picked: [] }, // points: [{x, y, l}] for Segment Anything, l = 1 include, 0 exclude
-  qc: null,
+  qc: { ...RULES },
 };
 
 const bus = new Map();
@@ -55,25 +60,6 @@ export function ask(type, payload = {}, transfer) {
   return new Promise((resolve, reject) => {
     pending.set(token, { resolve, reject });
     imageWorker.postMessage({ type, token, ...payload }, transfer || []);
-  });
-}
-
-// ---- fitting worker ---------------------------------------------------------------
-let fitWorker = null;
-let fitToken = 0;
-export function runAnalysis(points, options, onProgress) {
-  if (fitWorker) fitWorker.terminate();
-  fitWorker = new Worker(new URL('../engine/fit-worker.js', import.meta.url), { type: 'module' });
-  const token = ++fitToken;
-  return new Promise((resolve, reject) => {
-    fitWorker.onmessage = (e) => {
-      const m = e.data;
-      if (m.token !== token) return;
-      if (m.type === 'progress') onProgress?.(m.progress);
-      if (m.type === 'result') resolve(m.result);
-      if (m.type === 'error') reject(new Error(m.error));
-    };
-    fitWorker.postMessage({ token, points, options });
   });
 }
 

@@ -45,43 +45,38 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  * which is crude but dependable for the well-scaled phenology models here.
  */
 export function levenbergMarquardt(f, x, y, p0, opts = {}) {
-  const { lower = p0.map(() => -Infinity), upper = p0.map(() => Infinity), maxIter = 200, tol = 1e-10, weights } = opts;
+  const { lower = p0.map(() => -Infinity), upper = p0.map(() => Infinity), maxIter = 200, tol = 1e-8 } = opts;
   const n = x.length;
   const m = p0.length;
-  const w = weights || new Array(n).fill(1);
   let p = p0.map((v, i) => clamp(v, lower[i], upper[i]));
-
-  const residuals = (pp) => {
-    const r = new Array(n);
-    for (let i = 0; i < n; i++) r[i] = (y[i] - f(x[i], pp)) * Math.sqrt(w[i]);
-    return r;
+  let r = new Float64Array(n), rn = new Float64Array(n);
+  const J = new Float64Array(n * m);
+  const residuals = (pp, out) => {
+    let c = 0;
+    for (let i = 0; i < n; i++) { const v = y[i] - f(x[i], pp); out[i] = v; c += Number.isFinite(v) ? v * v : 1e6; }
+    return c;
   };
-  const sse = (r) => r.reduce((s, v) => s + (Number.isFinite(v) ? v * v : 1e6), 0);
-
-  let r = residuals(p);
-  let cost = sse(r);
+  let cost = residuals(p, r);
   let lambda = 1e-3;
   let iter = 0;
   let converged = false;
 
   for (; iter < maxIter; iter++) {
     // numeric Jacobian (central differences, scaled step)
-    const J = Array.from({ length: n }, () => new Array(m));
     for (let j = 0; j < m; j++) {
       const h = 1e-6 * Math.max(1, Math.abs(p[j]));
       const pp = p.slice(); pp[j] += h;
       const pm = p.slice(); pm[j] -= h;
-      for (let i = 0; i < n; i++) {
-        J[i][j] = -((f(x[i], pp) - f(x[i], pm)) / (2 * h)) * Math.sqrt(w[i]);
-      }
+      for (let i = 0; i < n; i++) J[i * m + j] = (f(x[i], pp) - f(x[i], pm)) / (2 * h);
     }
     const JTJ = Array.from({ length: m }, () => new Array(m).fill(0));
     const JTr = new Array(m).fill(0);
     for (let i = 0; i < n; i++) {
-      const Ji = J[i];
+      const o = i * m;
       for (let a = 0; a < m; a++) {
-        JTr[a] += Ji[a] * r[i];
-        for (let b2 = a; b2 < m; b2++) JTJ[a][b2] += Ji[a] * Ji[b2];
+        const v = J[o + a];
+        JTr[a] += v * r[i];
+        for (let b2 = a; b2 < m; b2++) JTJ[a][b2] += v * J[o + b2];
       }
     }
     for (let a = 0; a < m; a++) for (let b2 = 0; b2 < a; b2++) JTJ[a][b2] = JTJ[b2][a];
@@ -89,14 +84,14 @@ export function levenbergMarquardt(f, x, y, p0, opts = {}) {
     let improved = false;
     for (let tries = 0; tries < 10; tries++) {
       const A = JTJ.map((row, i) => row.map((v, j) => (i === j ? v + lambda * (v || 1e-9) : v)));
-      const delta = solve(A, JTr.map((v) => -v));
+      const delta = solve(A, JTr);
       if (!delta) { lambda *= 10; continue; }
       const pn = p.map((v, i) => clamp(v + delta[i], lower[i], upper[i]));
-      const rn = residuals(pn);
-      const cn = sse(rn);
+      const cn = residuals(pn, rn);
       if (cn < cost) {
         const rel = (cost - cn) / Math.max(cost, 1e-30);
-        p = pn; r = rn; cost = cn;
+        p = pn; cost = cn;
+        [r, rn] = [rn, r];
         lambda = Math.max(lambda / 3, 1e-12);
         improved = true;
         if (rel < tol) converged = true;
@@ -104,9 +99,33 @@ export function levenbergMarquardt(f, x, y, p0, opts = {}) {
       }
       lambda *= 8;
     }
-    if (!improved || converged) { converged = converged || !improved; break; }
+    if (!improved || converged) { converged = true; break; }
   }
   return { params: p, rss: cost, iterations: iter, converged };
+}
+
+/** Eigenvalues and vectors (columns of V) of a small symmetric matrix by cyclic Jacobi rotations. */
+export function eigenSymmetric(M, sweeps = 12) {
+  const n = M.length;
+  const A = M.map((r) => Float64Array.from(r));
+  const V = Array.from({ length: n }, (_, i) => { const r = new Float64Array(n); r[i] = 1; return r; });
+  for (let s = 0; s < sweeps; s++) {
+    let off = 0, diag = 0;
+    for (let i = 0; i < n; i++) { diag += A[i][i] ** 2; for (let j = i + 1; j < n; j++) off += A[i][j] ** 2; }
+    if (off <= 1e-22 * (diag || 1)) break;
+    for (let p = 0; p < n - 1; p++) for (let q = p + 1; q < n; q++) {
+      const apq = A[p][q];
+      if (Math.abs(apq) < 1e-300) continue;
+      const th = (A[q][q] - A[p][p]) / (2 * apq);
+      const t = (th >= 0 ? 1 : -1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+      const c = 1 / Math.sqrt(t * t + 1), sn = t * c;
+      for (let k = 0; k < n; k++) { const u = A[k][p], w = A[k][q]; A[k][p] = c * u - sn * w; A[k][q] = sn * u + c * w; }
+      const Ap = A[p], Aq = A[q];
+      for (let k = 0; k < n; k++) { const u = Ap[k], w = Aq[k]; Ap[k] = c * u - sn * w; Aq[k] = sn * u + c * w; }
+      for (let k = 0; k < n; k++) { const u = V[k][p], w = V[k][q]; V[k][p] = c * u - sn * w; V[k][q] = sn * u + c * w; }
+    }
+  }
+  return { values: A.map((r, i) => r[i]), vectors: V };
 }
 
 /**

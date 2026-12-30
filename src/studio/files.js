@@ -1,101 +1,217 @@
 // Step 1, Load: station archive, your own folder, or a ready time series.
 
-import { S, emit, on, imageWorker, activeItems, fmt, setStep } from './state.js';
+import { S, emit, on, ask, imageWorker, activeItems, fmt, setStep, PALETTE } from './state.js';
 import { record, clearHistory } from './history.js';
 import { parseName, summarise, TYPES } from '../engine/nomenclature.js';
 import { parseTable, dailyColumn } from '../engine/parsers.js';
-import { stations, stationSeries, phenocamSeries, phenocamCameras, phenocamMirrored } from '../connectors/sources.js';
+import { stations, stationSeries, phenocamSeries, phenocamCameras, phenocamRois, phenocamReady } from '../connectors/sources.js';
 import { archiveWindows } from '../connectors/seasons.js';
+import { COVER, indexSite, matches, parseQuery } from '../connectors/sitesearch.js';
 import { asset } from '../config.js';
-import { toast, esc, I, shake, fetchWithTimeout } from '../shell.js';
+import { toast, esc, I, shake, debounce, fetchWithTimeout } from '../shell.js';
 import { TimeChart } from '../charts/timechart.js';
 import { busyHTML, startOrbs, setBusy } from './orb.js';
+import { viewSegments } from '../engine/vision.js';
+import { applyCleaning } from './cleaning.js';
+import { quietly, savedProject, recentProjects, forget, applySaved, closeTab } from './session.js';
+import { wipe } from '../lib/store.js';
 import { setFoot } from './frame.js';
 
 const IMG_RX = /\.(jpe?g|png|webp)$/i;
 const SAMPLE = { id: 'kvk-p2', station: 'kvk' };
-let loading = null;
+let loading = null; // the read in progress: {label, resolve, byId, failed}
+let nextId = 0; // never reset, so results of an earlier project cannot match a new frame
 let ui = null;
 let pick = { camera: null, range: 'w0', from: '', to: '', per: 'noon', types: ['RGB'] };
 let seriesPick = '';
 
 function reset() {
-  S.items = []; S.rois = []; S.refId = null; S.shifts = null; S.views = []; S.measured = null; S.table = [];
-  S.series = null; S.seriesTable = null; S.analysis = null; S.edits = {}; S.camera = null;
+  if (loading) { loading.reject(Object.assign(new Error('Stopped.'), { stopped: true })); loading = null; }
+  for (const it of S.items) { if (it.thumb) URL.revokeObjectURL(it.thumb); if (it._obj) URL.revokeObjectURL(it._obj); }
+  S.key = null; S.source = null; S.loading = null;
+  S.items = []; S.rois = []; S.roiId = null; S.refId = null; S.shifts = null; S.views = []; S.measured = null; S.table = [];
+  S.series = null; S.seriesTable = null; S.analysis = null; S.edits = {}; S.restoredFit = null; S.camera = null;
+  S.site = { name: '', lat: null, lon: null };
+  S.seg = { ...S.seg, stage: 'mark', points: [], picked: [] };
   S.context = { weather: null, power: null, modis: {}, file: null, layer: null };
   S.dirty = { measure: true, analyze: true };
   imageWorker.postMessage({ type: 'reset', width: 160 });
   clearHistory();
+  emit('project');
 }
 
 on('items', (m) => {
+  if (!loading) return;
   for (const r of m.items) {
-    const it = S.items.find((i) => i.id === r.id);
+    const it = loading.byId.get(r.id);
     if (!it) continue;
-    if (r.error) { it.error = r.error; it.excluded = true; continue; }
+    if (r.error) { it.error = r.error; it.excluded = true; loading.failed.push(it); continue; }
     Object.assign(it, { w: r.w, h: r.h, natural: r.natural, quality: r.quality, whole: r.whole, gps: r.gps, ndviDecoded: r.ndviDecoded });
-    if (r.thumb) it.thumb = URL.createObjectURL(r.thumb);
+    if (r.thumb) { it.blob = r.thumb; it.thumb = URL.createObjectURL(r.thumb); }
     if (it.time == null && r.exifTime != null) { it.time = r.exifTime; it.timeSource = 'EXIF'; }
     if (r.gps && S.site.lat == null) { S.site.lat = r.gps[0]; S.site.lon = r.gps[1]; }
   }
-  if (loading) {
-    S.loading = { label: loading.label, done: m.done, total: m.total };
-    const stage = document.querySelector('#stage');
-    if (stage) setBusy(stage, { detail: `${m.done.toLocaleString('en')} of ${m.total.toLocaleString('en')} images`, progress: m.done / m.total });
-    if (m.done === m.total) { loading.resolve(); loading = null; S.loading = null; }
-  }
+  S.loading = { label: loading.label, done: m.done, total: m.total };
+  const stage = document.querySelector('#stage');
+  if (stage) setBusy(stage, { detail: `${m.done.toLocaleString('en')} of ${m.total.toLocaleString('en')} images`, progress: m.done / m.total });
+  if (m.done === m.total) { const { resolve, failed } = loading; loading = null; S.loading = null; resolve(failed); }
 });
 
-function addImages(list, label = 'Reading images') {
-  reset();
-  S.source = 'images';
-  let n = 0;
-  for (const f of list) {
-    const name = f.file ? f.file.name : f.name;
-    if (!IMG_RX.test(name)) continue;
-    const meta = parseName(name, f.path || f.file?.webkitRelativePath || '');
-    S.items.push({ id: `i${n++}`, name, path: f.path || f.file?.webkitRelativePath || name, file: f.file, url: f.url, ...meta, timeSource: meta.time != null ? 'file name' : null, flags: [], excluded: false });
-  }
-  if (!S.items.length) throw new Error('No JPEG, PNG or WebP images found. Convert TIFF or RAW files first.');
-  const cams = summarise(S.items);
-  S.camera = cams[0].camera;
-  return new Promise((resolve) => {
-    loading = { resolve, label };
-    S.loading = { label, done: 0, total: S.items.length };
+function toItem(f) {
+  const name = f.file ? f.file.name : f.name;
+  const path = f.path || f.file?.webkitRelativePath || name;
+  const meta = f.type ? { camera: f.camera, type: f.type, time: f.time, pattern: f.pattern } : parseName(name, path);
+  return {
+    id: `i${nextId++}`, name, path, file: f.file, url: f.url,
+    key: f.key || (f.file ? `${path}|${f.file.size}|${f.file.lastModified}` : undefined),
+    ...meta, timeSource: f.timeSource || (meta.time != null ? 'file name' : null), flags: [], excluded: false, manual: f.manual ?? null,
+  };
+}
+
+/** Read frames in the workers. Resolves to the ones that could not be read. */
+function read(items, label) {
+  return new Promise((resolve, reject) => {
+    loading = { resolve, reject, label, failed: [], byId: new Map(items.map((i) => [i.id, i])) };
+    S.loading = { label, done: 0, total: items.length };
     emit('rerender');
-    imageWorker.postMessage({ type: 'add', items: S.items.map(({ id, file, url, name, type }) => ({ id, file, url, name, type })) });
-  }).then(() => {
-    S.items = S.items.filter((i) => !i.error);
-    pickReference();
-    toast(`${S.items.length.toLocaleString('en')} images read`);
+    imageWorker.postMessage({ type: 'add', items: items.map(({ id, file, url, key, type }) => ({ id, file, url, key, type })) });
   });
 }
 
+async function addImages(list, label = 'Reading images') {
+  const items = list.filter((f) => IMG_RX.test(f.file ? f.file.name : f.name)).map(toItem);
+  if (!items.length) throw new Error('No JPEG, PNG or WebP images found. Convert TIFF or RAW files first.');
+  reset();
+  S.source = 'images';
+  S.items = items;
+  S.camera = summarise(items)[0].camera;
+  const failed = await read(items, label);
+  S.items = S.items.filter((i) => !i.error);
+  if (!S.items.length) { const why = failed[0]?.error; reset(); throw new Error(`None of the images could be read. ${why || ''}`.trim()); }
+  if (failed.length) toast(`${failed.length.toLocaleString('en')} of ${items.length.toLocaleString('en')} images could not be read and are left out.`, { ms: 6000 });
+  applyCleaning();
+  pickReference();
+}
+
+/**
+ * With one image per day, a day whose frame turns out faulty gets the next nearest one instead,
+ * so a sensor fault or a passing cloud does not cost the whole day. `spare` maps an item's
+ * path to the other frames of that day, nearest noon first.
+ */
+async function replaceFaulty(spare) {
+  const wanted = (it) => !it.flags.some((f) => S.exclude[f]);
+  const tried = new Map(); // first frame of the day -> all frames read for it
+  for (const it of S.items) if (spare.get(it.path)?.length) tried.set(it, [it]);
+  for (let round = 0; round < 3; round++) {
+    const more = [];
+    for (const [it, list] of tried) {
+      if (list.some(wanted) || !spare.get(it.path)[round]) continue;
+      const next = toItem(spare.get(it.path)[round]);
+      list.push(next);
+      more.push(next);
+    }
+    if (!more.length) break;
+    S.items.push(...more);
+    await read(more, `Replacing ${more.length} faulty frames`);
+    S.items = S.items.filter((i) => !i.error);
+    applyCleaning();
+  }
+  const drop = new Set();
+  let swapped = 0;
+  for (const list of tried.values()) {
+    if (list.length < 2) continue;
+    const read2 = list.filter((i) => !i.error);
+    const best = read2.find(wanted) || read2[0];
+    if (best !== list[0]) swapped++;
+    for (const i of read2) if (i !== best) drop.add(i.id);
+  }
+  if (!drop.size) return 0;
+  for (const i of S.items) if (drop.has(i.id) && i.thumb) URL.revokeObjectURL(i.thumb);
+  S.items = S.items.filter((i) => !drop.has(i.id)).sort((a, b) => a.time - b.time);
+  imageWorker.postMessage({ type: 'drop', ids: [...drop] });
+  applyCleaning();
+  return swapped;
+}
+
 export function pickReference() {
-  // a green, well-exposed RGB frame makes a good reference for drawing areas
-  const cands = activeItems().filter((i) => i.type === 'RGB' && i.whole && !i.excluded && i.quality?.brightness > 60);
-  const g = (i) => i.whole.g / (i.whole.r + i.whole.g + i.whole.b);
-  const best = cands.sort((a, b) => g(b) - g(a))[Math.floor(cands.length * 0.1)] || cands[0];
-  S.refId = best?.id || activeItems()[0]?.id;
+  // a green, sharp, well-exposed RGB frame makes a good reference for drawing areas
+  const rgb = activeItems().filter((i) => (i.type === 'RGB' || i.type === 'Color') && i.whole && i.quality);
+  const clean = rgb.filter((i) => !i.excluded && !i.flags?.length && i.quality.brightness > 60);
+  const cands = clean.length ? clean : rgb;
+  const g = (i) => i.whole.g / (i.whole.r + i.whole.g + i.whole.b || 1);
+  const green = cands.toSorted((a, b) => g(b) - g(a)).slice(0, Math.max(1, Math.ceil(cands.length * 0.25)));
+  S.refId = (green.toSorted((a, b) => b.quality.sharpness - a.quality.sharpness)[0] || activeItems()[0])?.id;
+}
+
+/** Bring back the areas, choices and step saved for this project. Returns the step to show, or null. */
+async function resume(saved) {
+  if (!saved) return null;
+  applySaved(saved);
+  setName(S.name);
+  if (S.source === 'images') {
+    applyCleaning();
+    if (S.shifts) {
+      S.views = viewSegments(S.shifts);
+      await ask('set-shifts', { shifts: S.shifts.map(({ id, dx, dy }) => ({ id, dx, dy })) });
+    }
+  }
+  return Math.max(1, saved.step || 0);
+}
+
+function sayResumed(key, again) {
+  toast('Your saved work on this project is back.', { action: { label: 'Start again', run: async () => { await forget(key); again(); } } });
+}
+
+/** Open a project from the browser's own storage. */
+export async function openProject(key) {
+  const saved = await savedProject(key);
+  if (!saved) throw new Error('This project is no longer saved in this browser.');
+  return quietly(async () => {
+    if (saved.source === 'series') {
+      reset();
+      S.source = 'series';
+      S.series = saved.series;
+      S.seriesTable = saved.seriesTable;
+    } else await addImages(saved.items, 'Opening saved images');
+    S.key = key;
+    return resume(saved);
+  });
 }
 
 const setName = (n) => { S.name = n; const el = document.querySelector('#proj-name'); if (el) el.value = n; };
 
 export async function loadSample() {
+  const key = `sample|${SAMPLE.id}`;
+  const saved = await savedProject(key);
   const man = await (await fetchWithTimeout(asset(`demo/${SAMPLE.id}/manifest.json`))).json();
   const st = (await stations()).find((s) => s.id === SAMPLE.station);
-  setName('Rice and wheat, KVK Dhanauri, one year');
-  await addImages(man.files.map((f) => ({ name: f, url: asset(`demo/${SAMPLE.id}/${f}`), path: `${SAMPLE.id}/RGB/${f}` })), 'Reading the sample season');
-  S.site = { name: st.name, lat: st.lat, lon: st.lon };
-  if (man.roi) S.rois.push({ id: 'r1', name: 'Crop field', kind: 'vegetation', polygon: man.roi, color: '#16a34a', version: 1 });
-  if (man.panel) S.rois.push({ id: 'p1', name: 'White panel', kind: 'panel', polygon: man.panel, color: '#ffffff', version: 1 });
-  S.roiId = 'r1';
+  return quietly(async () => {
+    await addImages(man.files.map((f) => ({ name: f, url: asset(`demo/${SAMPLE.id}/${f}`), path: `${SAMPLE.id}/RGB/${f}` })), 'Reading the sample season');
+    S.key = key;
+    if (saved) { sayResumed(key, () => handle(loadSample, { then: 1 })); return resume(saved); }
+    setName('Rice and wheat, KVK Dhanauri, one year');
+    S.site = { name: st.name, lat: st.lat, lon: st.lon };
+    S.options.seasonMode = 'auto';
+    if (man.roi) S.rois.push({ id: 'r1', name: 'Crop field', kind: 'vegetation', polygon: man.roi, color: '#16a34a', version: 1 });
+    if (man.panel) S.rois.push({ id: 'p1', name: 'White panel', kind: 'panel', polygon: man.panel, color: '#ffffff', version: 1 });
+    S.roiId = 'r1';
+    return 1;
+  });
 }
 
-function useSeries(points, label, kind, site) {
+/** Crops can have several seasons a year. Woody and natural cover has one, which in the south crosses the new year. */
+function seasonRule(crop, lat) {
+  return crop ? { seasonMode: 'auto' } : lat < -10 ? { seasonMode: 'start', seasonStart: '07-01' } : { seasonMode: 'calendar' };
+}
+
+async function useSeries(key, points, label, kind, site, name, rule = { seasonMode: 'auto' }) {
+  const saved = await savedProject(key);
   reset();
   S.source = 'series';
-  S.series = { label, points: points.filter((p) => Number.isFinite(p.v)), kind };
+  S.key = key;
+  S.series = { label, short: kind === 'file' ? undefined : 'GCC', points: points.filter((p) => Number.isFinite(p.v)), kind };
+  if (saved) { const pts = S.series; await resume(saved); S.series = pts; }
+  else { setName(name); Object.assign(S.options, rule); }
   if (site) S.site = site;
 }
 
@@ -112,24 +228,42 @@ async function cameraKeys(camera) {
 
 function selectFrames(doc, { from, to, perDay, types }) {
   const t0 = Date.parse(from) / 864e5, t1 = Date.parse(to) / 864e5 + 1;
-  const out = [];
+  const frames = [], spare = new Map();
   for (const type of types) {
-    const keys = doc.types[type] || [];
     const byDay = new Map();
-    for (const key of keys) {
+    for (const key of doc.types[type] || []) {
       const name = key.split('/').pop();
       const m = parseName(name, key);
       if (m.time == null || m.time < t0 || m.time >= t1) continue;
       const h = (m.time % 1) * 24;
       if (h < S.hours[0] || h > S.hours[1]) continue;
-      if (perDay === 'all') { out.push({ name, url: doc.base + key, path: key }); continue; }
+      const frame = { name, url: doc.base + key, path: key };
+      if (perDay === 'all') { frames.push(frame); continue; }
       const d = Math.floor(m.time);
-      const score = Math.abs(h - 12);
-      if (!byDay.has(d) || byDay.get(d).score > score) byDay.set(d, { score, name, url: doc.base + key, path: key });
+      if (!byDay.has(d)) byDay.set(d, []);
+      byDay.get(d).push({ off: Math.abs(h - 12), frame });
     }
-    if (perDay !== 'all') out.push(...byDay.values());
+    for (const list of byDay.values()) {
+      const [first, ...rest] = list.sort((a, b) => a.off - b.off).map((x) => x.frame);
+      frames.push(first);
+      // IR and NDVI frames pair with the RGB frame taken in the same minute, so only RGB is replaced
+      if (type === 'RGB' && types.length === 1) spare.set(first.path, rest);
+    }
   }
-  return out;
+  return { frames, spare };
+}
+
+/** "Feb to Nov 2026" or "Nov 2025 to May 2026". */
+function monthSpan(t0, t1) {
+  const part = (t, o) => new Date(t * 864e5).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC', ...o });
+  const last = part(t1, { year: 'numeric' });
+  if (part(t0, { year: 'numeric' }) === last) return last;
+  return `${part(t0, new Date(t0 * 864e5).getUTCFullYear() === new Date(t1 * 864e5).getUTCFullYear() ? {} : { year: 'numeric' })} to ${last}`;
+}
+
+/** Areas we use ourselves for the stations, so a camera opens ready to extract. */
+async function stationAreas(camera) {
+  try { return (await (await fetchWithTimeout(asset('data/archive/areas.json'))).json())[camera] || []; } catch { return []; }
 }
 
 /** Stream frames from the station archive (S3 behind CloudFront) straight into the Studio. */
@@ -137,13 +271,28 @@ export async function loadArchive({ camera, from, to, perDay, types }) {
   const idx = await archive();
   const meta = idx.cameras.find((c) => c.id === camera);
   if (!meta) throw new Error(`Camera ${camera} is not in the archive.`);
-  const doc = await cameraKeys(camera);
-  const st = (await stations()).find((x) => x.id === meta.station);
-  const frames = selectFrames(doc, { from, to, perDay, types });
+  const key = ['archive', camera, from, to >= dayStr(meta.last) ? 'latest' : to, perDay, types.join('+')].join('|');
+  const [doc, list, areas, saved] = await Promise.all([cameraKeys(camera), stations(), stationAreas(camera), savedProject(key)]);
+  const st = list.find((x) => x.id === meta.station);
+  if (saved?.hours) S.hours = saved.hours.slice();
+  const { frames, spare } = selectFrames(doc, { from, to, perDay, types });
   if (!frames.length) throw new Error('No images in that date range and time window.');
-  setName(`${st?.name || camera}, ${meta.label}, ${from} to ${to}`);
-  await addImages(frames, `Streaming ${frames.length.toLocaleString('en')} images from the archive`);
-  S.site = { name: st?.name || camera, lat: st?.lat ?? null, lon: st?.lon ?? null };
+  return quietly(async () => {
+    await addImages(frames, `Streaming ${frames.length.toLocaleString('en')} images from the archive`);
+    const swapped = await replaceFaulty(spare);
+    pickReference();
+    S.key = key;
+    if (saved) { sayResumed(key, () => handle(() => loadArchive({ camera, from, to, perDay, types }), { then: 1 })); return resume(saved); }
+    const cams = idx.cameras.filter((c) => c.station === meta.station).length;
+    setName(`${st?.name || camera}${cams > 1 ? `, ${meta.label}` : ''}, ${monthSpan(S.items[0].time, S.items.at(-1).time)}`);
+    S.site = { name: st?.name || camera, lat: st?.lat ?? null, lon: st?.lon ?? null };
+    // a forest has one season a year; its small changes must not be cut into several
+    S.options.seasonMode = st?.kind === 'cropland' ? 'auto' : 'calendar';
+    S.rois = areas.map((a, i) => ({ id: `r${i + 1}`, name: a.name, kind: 'vegetation', polygon: a.polygon, color: PALETTE[i], version: 1 }));
+    S.roiId = S.rois[0]?.id ?? null;
+    toast(`${S.items.length.toLocaleString('en')} images read${swapped ? `, ${swapped} faulty midday frames replaced by the next one that day` : ''}.`, { ms: 5000 });
+    return 1;
+  });
 }
 
 export async function loadStation(cameraId) {
@@ -151,8 +300,7 @@ export async function loadStation(cameraId) {
   const st = list.find((s) => s.cameras.some((c) => c.id === cameraId));
   if (!st) throw new Error(`Unknown station camera ${cameraId}.`);
   const cam = st.cameras.find((c) => c.id === cameraId);
-  useSeries(await stationSeries(cameraId), `${st.name}, ${cam.label}, GCC daily 90th percentile`, 'station', { name: st.name, lat: st.lat, lon: st.lon });
-  setName(`${st.name}, ${cam.label}`);
+  await useSeries(`station|${cameraId}`, await stationSeries(cameraId), `${st.name}, ${cam.label}, GCC daily 90th percentile`, 'station', { name: st.name, lat: st.lat, lon: st.lon }, `${st.name}, ${cam.label}`, seasonRule(st.kind === 'cropland', st.lat));
 }
 
 export async function loadPhenocam(roi, lat, lon) {
@@ -162,20 +310,17 @@ export async function loadPhenocam(roi, lat, lon) {
     const c = (await phenocamCameras()).find((x) => x.id === site);
     if (c) { la = c.lat; lo = c.lon; }
   }
-  useSeries(await phenocamSeries(roi), `PhenoCam ${roi}, GCC daily 90th percentile`, 'phenocam', { name: site, lat: la, lon: lo });
-  setName(`PhenoCam ${roi}`);
+  await useSeries(`phenocam|${roi}`, await phenocamSeries(roi), `PhenoCam ${roi}, GCC daily 90th percentile`, 'phenocam', { name: site, lat: la, lon: lo }, `PhenoCam ${roi}`, seasonRule(['AG', 'GR', 'SH', 'NV', 'XX'].includes(roi.split('_')[1]), la));
 }
 
 async function loadTableFile(file) {
   const tbl = parseTable(await file.text(), file.name);
   if (!tbl.columns.length) throw new Error('No numeric columns found in the file.');
-  reset();
-  S.source = 'series';
-  S.seriesTable = { name: file.name, ...tbl };
   const col = tbl.preferred || tbl.columns[0];
+  const site = tbl.meta?.lat ? { name: tbl.meta.site || file.name, lat: +tbl.meta.lat, lon: +tbl.meta.lon } : null;
+  await useSeries(`table|${file.name}|${file.size}|${file.lastModified}`, [], '', 'file', site, file.name.replace(/\.[a-z0-9]+$/i, ''));
+  S.seriesTable = { name: file.name, ...tbl };
   S.series = { label: `${file.name}, ${col}`, points: dailyColumn(tbl, col, 'mean'), kind: 'file', column: col };
-  if (tbl.meta?.lat) S.site = { name: tbl.meta.site || file.name, lat: +tbl.meta.lat, lon: +tbl.meta.lon };
-  setName(file.name.replace(/\.[a-z0-9]+$/i, ''));
 }
 
 function pickFiles({ folder = false, accept = 'image/*' } = {}) {
@@ -213,13 +358,15 @@ async function walkEntries(items) {
   return out;
 }
 
-/** Run a loader; on success move straight on to the first processing step. */
-async function handle(fn, { then } = {}) {
+/** Run a loader; on success move to the step it returns, or to `then`. */
+export async function handle(fn, { then } = {}) {
   try {
-    await fn();
-    if (then != null) setStep(then);
+    const step = await fn();
+    const to = Number.isInteger(step) ? step : then;
+    if (to != null) setStep(to);
     else emit('rerender');
   } catch (err) {
+    if (err.stopped) return;
     loading = null; S.loading = null;
     toast(err.message, { error: true, ms: 6000 });
     emit('rerender');
@@ -229,8 +376,22 @@ async function handle(fn, { then } = {}) {
 async function handleFiles(entries) {
   const imgs = entries.filter((e) => IMG_RX.test(e.file.name));
   const tables = entries.filter((e) => /\.(csv|dat|txt|tsv)$/i.test(e.file.name));
-  if (imgs.length) return addImages(imgs);
-  if (tables.length) return loadTableFile(tables[0].file);
+  if (imgs.length) {
+    const size = imgs.reduce((a, e) => a + e.file.size, 0);
+    const key = `folder|${imgs.length}|${size}|${imgs[0].path || imgs[0].file.name}`;
+    const saved = await savedProject(key);
+    return quietly(async () => {
+      await addImages(imgs);
+      S.key = key;
+      if (saved) { sayResumed(key, () => handle(() => handleFiles(entries), { then: 1 })); return resume(saved); }
+      const folder = (imgs[0].path || '').split('/')[0];
+      setName(folder && !IMG_RX.test(folder) ? folder : S.camera);
+      S.options.seasonMode = 'auto';
+      toast(`${S.items.length.toLocaleString('en')} images read.`);
+      return 1;
+    });
+  }
+  if (tables.length) { await loadTableFile(tables[0].file); return 0; }
   throw new Error('Use JPEG, PNG or WebP images, or a CSV or .dat file.');
 }
 
@@ -242,8 +403,11 @@ export function thumbUrl(it) {
 export function fullUrl(it) {
   if (it.url) return it.url;
   if (!it._obj && it.file) it._obj = URL.createObjectURL(it.file);
-  return it._obj;
+  return it._obj || it.thumb;
 }
+
+/** The best copy of a frame for a worker: the file, its address, or the saved preview. */
+export const pixelSource = (it) => it.file || it.url || it.blob;
 
 // ---- empty state: choose a source ---------------------------------------------------
 const dayStr = (s) => (s ? `${s.slice(0, 4)}-${s.slice(5, 7)}-${s.slice(8, 10)}` : '');
@@ -293,7 +457,7 @@ async function archiveTab(host) {
       <div class="seg fill" id="ar-per"><button type="button" aria-pressed="${pick.per === 'noon'}" data-v="noon">One, nearest noon</button><button type="button" aria-pressed="${pick.per === 'all'}" data-v="all">All in ${S.hours[0]}–${S.hours[1]} h</button></div></div>
     <div class="sect"><h2 class="sect-title">Image types</h2>
       <div class="stack">${Object.entries(c.counts).sort((a, b) => TYPES.indexOf(a[0]) - TYPES.indexOf(b[0])).map(([t, n]) => `<label class="check"><input type="checkbox" value="${t}" ${pick.types.includes(t) ? 'checked' : ''}><span>${t}<span class="sub">${n.toLocaleString('en')} in the archive</span></span></label>`).join('')}</div></div>
-    <div class="sect"><p class="est" id="ar-est">About ${e.frames.toLocaleString('en')} images, ${e.mb.toLocaleString('en')} MB streamed. Nothing is saved to disk.</p></div>`;
+    <div class="sect"><p class="est" id="ar-est">About ${e.frames.toLocaleString('en')} images, ${e.mb.toLocaleString('en')} MB the first time. Later visits read them from this browser.</p></div>`;
   setFoot(`<button class="btn lg accent next" id="ar-go">${I.download}Load ${e.frames.toLocaleString('en')} images</button>`);
   host.querySelectorAll('[name=ar-range]').forEach((r) => r.addEventListener('change', () => { pick.range = r.value; archiveTab(host); }));
   host.querySelector('#ar-per').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { pick.per = b.dataset.v; archiveTab(host); } };
@@ -311,8 +475,44 @@ async function archiveTab(host) {
   };
 }
 
+/** Saved projects, above the choice of data. */
+let showAllWork = false;
+async function recentWork(st) {
+  const list = await recentProjects();
+  const pad = st.querySelector('.stage-pad');
+  if (!list.length || !pad || pad.querySelector('#recent') || S.source || S.loading) return;
+  const box = document.createElement('div');
+  box.className = 'sheet';
+  box.id = 'recent';
+  box.innerHTML = `<div class="sheet-top"><h2>Recent work</h2><button class="btn sm plain" id="wipe" type="button">Clear all</button></div>
+    <div class="st-list">${list.map(({ k, at, v }, i) => `<div class="st-row recent"${i < 4 || showAllWork ? '' : ' hidden'}><img alt="" width="112" height="72" data-i="${i}"${v.cover ? '' : ` src="${asset('stations/kvk.webp')}"`}>
+      <span><b>${esc(v.name)}</b><span class="meta">${v.source === 'images' ? `${fmt.int(v.items.length)} images, ${v.rois.length} area${v.rois.length === 1 ? '' : 's'}` : `${fmt.int(v.series?.points.length)} values`}. Saved ${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.</span></span>
+      <span class="acts"><button class="btn sm ghost" type="button" data-open="${esc(k)}">Open</button><button class="icon-btn" type="button" data-forget="${esc(k)}" aria-label="Remove ${esc(v.name)}">${I.trash}</button></span></div>`).join('')}</div>
+    ${list.length > 4 && !showAllWork ? `<button class="btn sm plain" id="more-work" type="button" style="margin-top:8px">Show all ${list.length}</button>` : ''}`;
+  pad.prepend(box);
+  box.querySelectorAll('img[data-i]').forEach((im) => {
+    const { cover } = list[+im.dataset.i].v;
+    if (!cover) return;
+    im.src = URL.createObjectURL(cover);
+    im.onload = () => URL.revokeObjectURL(im.src);
+  });
+  box.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.open) { handle(() => openProject(b.dataset.open)); return; }
+    if (b.dataset.forget) { await forget(b.dataset.forget); box.remove(); recentWork(st); return; }
+    if (b.id === 'more-work') { showAllWork = true; box.querySelectorAll('.st-row[hidden]').forEach((r) => { r.hidden = false; }); b.remove(); return; }
+    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Delete all saved work?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Clear all'; } }, 4000); return; }
+    await wipe();
+    closeTab();
+    box.remove();
+    toast('Saved projects and frames are deleted from this browser.');
+  });
+}
+
 async function archiveStage(st) {
   st.innerHTML = `<div class="stage-pad"><div class="sheet"><div class="sheet-top"><h2>Station archive</h2><span class="caption">Images stream from the archive. Pick a camera.</span></div><div class="st-list" id="st-list"><div class="skel" style="height:88px"></div><div class="skel" style="height:88px"></div><div class="skel" style="height:88px"></div></div></div></div>`;
+  recentWork(st);
   let idx, list;
   try { [idx, list] = await Promise.all([archive(), stations()]); } catch (err) { const h = st.querySelector('#st-list'); if (h) h.innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return; }
   const host = st.querySelector('#st-list');
@@ -344,57 +544,72 @@ function folderTab(host) {
       <p>A folder of JPEG, PNG or WebP frames from one or more phenocams. RGB, IR, NDVI and Color sub-folders are read together and paired by capture time.</p></div>
     <div class="sect"><h2 class="sect-title">File names</h2>
       <p>The date and time are read from the name, for example <span class="mono">Photo2_2025_06_01_12_15_14.jpg</span> or <span class="mono">site_20250601_121514.jpg</span>. Without a date in the name, EXIF time is used.</p></div>
-    <div class="sect"><h2 class="sect-title">Privacy</h2><p>Images are read in this browser tab. Nothing is uploaded.</p></div>`;
+    <div class="sect"><h2 class="sect-title">Privacy</h2><p>Images are read in this browser and never uploaded. Small previews and your settings are kept here so you can carry on later; clear them under Recent work.</p></div>`;
   setFoot(`<button class="btn lg accent next" id="pick-folder">${I.folderOpen}Choose a folder</button>`, (f) => { f.querySelector('#pick-folder').onclick = chooseFolder; });
 }
 
 async function chooseFolder() {
   const files = await pickFiles({ folder: true });
-  if (files.length) handle(() => handleFiles(files.map((file) => ({ file, path: file.webkitRelativePath }))), { then: 1 });
+  if (files.length) handle(() => handleFiles(files.map((file) => ({ file, path: file.webkitRelativePath }))));
 }
 
 function folderStage(st) {
   st.innerHTML = `<div class="stage-pad"><div class="drop" id="drop">
       <svg class="ill" viewBox="0 0 88 88" aria-hidden="true"><g fill="none" stroke-linejoin="round"><rect x="14" y="24" width="52" height="40" rx="6" fill="#fff" stroke="#c9cfcc"/><rect x="20" y="18" width="52" height="40" rx="6" fill="#fff" stroke="#b4bbb7"/><rect x="26" y="12" width="52" height="40" rx="6" fill="#eef6f0" stroke="#0f6b3a"/><path d="M30 44c5 0 6-1 8-6s3.5-12 7.5-12 5 7 7.5 12 3 6 9 6h6" stroke="#0f6b3a" stroke-width="2.2" stroke-linecap="round"/></g></svg>
       <h2>Drop an image folder here</h2>
-      <p>Or choose it from your disk. Images are decoded in a background worker in this tab; nothing is uploaded.</p>
+      <p>Or choose it from your disk. Images are read in this browser and never uploaded.</p>
       <div class="acts"><button class="btn lg accent" data-act="folder">${I.folderOpen}Choose a folder</button><button class="btn lg ghost" data-act="sample">Open the sample season</button></div>
     </div></div>`;
+  recentWork(st);
   const drop = st.querySelector('#drop');
   ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
   drop.addEventListener('drop', async (e) => {
     e.preventDefault();
     const entries = await walkEntries([...e.dataTransfer.items]);
-    handle(() => handleFiles(entries), { then: 1 });
+    handle(() => handleFiles(entries));
   });
   st.querySelector('[data-act=folder]').onclick = chooseFolder;
   st.querySelector('[data-act=sample]').onclick = () => handle(loadSample, { then: 1 });
 }
 
+let seriesText = '';
 async function seriesTab(host) {
   host.innerHTML = `
     <div class="sect"><h2 class="sect-title">Daily series from a camera</h2>
-      <label class="field"><span class="sr">Series</span><select class="select" id="series-pick"><option value="">Choose a station or PhenoCam site</option></select></label>
-      <p class="hint">Daily GCC already extracted. Skips straight to curve fitting.</p></div>
+      <label class="field"><span class="sr">Search cameras</span><input class="input" type="search" id="series-q" placeholder="Crop, species, country or site code" autocomplete="off" spellcheck="false" value="${esc(seriesText)}"></label>
+      <label class="field"><span class="sr">Series</span><select class="select list" id="series-pick" size="9"></select></label>
+      <p class="hint" id="series-n" role="status">Daily GCC already extracted. Skips straight to curve fitting.</p></div>
     <div class="sect"><h2 class="sect-title">Your own file</h2>
       <p>CSV, PhenoCam summary, AmeriFlux or FLUXNET half-hourly, or a Campbell logger TOA5 .dat file.</p>
       <button class="btn ghost" id="pick-table">${I.table}Choose a file</button></div>`;
   setFoot(`<button class="btn lg accent next" id="open-series" ${seriesPick ? '' : 'disabled'}>Open series</button>`);
   const sel = host.querySelector('#series-pick');
-  try {
-    const [list, mirrored] = await Promise.all([stations(), phenocamMirrored()]);
-    const og = document.createElement('optgroup');
-    og.label = 'PhenoAI tower stations';
-    for (const st of list) for (const c of st.cameras.filter((x) => !x.archiveOnly)) og.append(new Option(`${st.name}, ${c.label}`, `station:${c.id}`));
-    const og2 = document.createElement('optgroup');
-    og2.label = 'PhenoCam Network';
-    for (const s of mirrored.series) og2.append(new Option(`${s.roi} (${s.first.slice(0, 4)} to ${s.last.slice(0, 4)})`, `pc:${s.roi}`));
-    if (!sel.isConnected) return;
-    sel.append(og, og2);
-    sel.value = seriesPick;
-  } catch { /* lists are optional */ }
   sel.onchange = () => { seriesPick = sel.value; document.querySelector('#open-series').disabled = !seriesPick; seriesPreview(); };
+  sel.ondblclick = () => document.querySelector('#open-series').click();
+  const box = host.querySelector('#series-q');
+  Promise.all([stations(), phenocamReady(), phenocamRois(), phenocamCameras().catch(() => [])]).then(([list, ready, rois, cams]) => {
+    if (!sel.isConnected) return;
+    const site = new Map(cams.map((c) => [c.id, c]));
+    const rows = [
+      ...list.flatMap((st) => st.cameras.filter((c) => !c.archiveOnly).map((c) => ({ value: `station:${c.id}`, text: `${st.name}, ${c.label}`, own: true, index: indexSite({ ...st, country: st.region.split(', ').at(-1) }, { extra: 'phenoai station' }) }))),
+      ...rois.filter((r) => ready.has(r.roi)).map((r) => {
+        const c = site.get(r.site) || {};
+        return { value: `pc:${r.roi}`, text: `${r.site}, ${(COVER[r.veg] || r.veg).toLowerCase()}${r.roi.endsWith('_1000') ? '' : ` ${r.roi.split('_').at(-1)}`}, ${r.first?.slice(0, 4)}–${r.last?.slice(2, 4)}`, title: [r.roi, r.desc, c.country].filter(Boolean).join(', '), index: indexSite({ ...c, id: r.roi, veg: r.veg, veg2: null }, { rois: [r], extra: 'phenocam network' }) };
+      }),
+    ];
+    const paint = () => {
+      seriesText = box.value.trim();
+      const words = parseQuery(seriesText);
+      const hit = words.length ? rows.filter((r) => matches(r.index, words)) : rows;
+      const group = (label, part) => { const g = document.createElement('optgroup'); g.label = label; g.append(...part.map((r) => { const o = new Option(r.text, r.value); o.title = r.title || r.text; return o; })); return part.length ? [g] : []; };
+      sel.replaceChildren(...group('PhenoAI tower stations', hit.filter((r) => r.own)), ...group('PhenoCam Network', hit.filter((r) => !r.own)));
+      sel.value = seriesPick;
+      host.querySelector('#series-n').textContent = hit.length ? `${hit.length.toLocaleString('en')} series. Daily GCC is already extracted, so these open at curve fitting.` : 'No series matches.';
+    };
+    box.oninput = debounce(paint, 120);
+    paint();
+  }).catch(() => { host.querySelector('#series-n').textContent = 'The list of cameras did not load.'; });
   document.querySelector('#open-series').onclick = () => {
     const [kind, id] = seriesPick.split(':');
     if (id) handle(() => (kind === 'station' ? loadStation(id) : loadPhenocam(id)), { then: 4 });
@@ -424,6 +639,15 @@ async function seriesPreview() {
     const pv = st.querySelector('#pv');
     if (pv) pv.innerHTML = `<p class="note warn">${esc(err.message)}</p>`;
   }
+}
+
+/** Back to the choice of data. The project stays under Recent work. */
+function startOver() {
+  closeTab();
+  reset();
+  setName('Untitled season');
+  history.replaceState(null, '', location.pathname);
+  emit('rerender');
 }
 
 // ---- loaded: summary ------------------------------------------------------------------
@@ -483,11 +707,12 @@ function imagesPanel(ui2) {
           const b = e.target.closest('button');
           if (!b || b.dataset.c === S.camera) return;
           S.camera = b.dataset.c;
-          S.rois = []; S.shifts = null; S.dirty.measure = true;
+          S.rois = []; S.roiId = null; S.shifts = null; S.views = []; S.dirty.measure = true;
+          applyCleaning();
           pickReference();
           emit('rerender');
         });
-        host.querySelector('#start-over').onclick = () => { reset(); S.source = null; emit('rerender'); };
+        host.querySelector('#start-over').onclick = startOver;
       } else if (tab === 'hours') {
         host.innerHTML = `
           <div class="sect"><h2 class="sect-title">Images per hour</h2>${hourHistogram(active)}</div>
@@ -536,7 +761,7 @@ function seriesLoaded(ui2) {
         S.analysis = null;
         emit('rerender');
       });
-      host.querySelector('#start-over').onclick = () => { reset(); S.source = null; emit('rerender'); };
+      host.querySelector('#start-over').onclick = startOver;
     },
   });
   ui2.stage.innerHTML = `<div class="stage-pad"><div class="sheet"><div class="sheet-top"><h2>${esc(S.series.label)}</h2></div><div id="sc"></div></div></div>`;
@@ -553,7 +778,10 @@ export default {
   render(u) {
     ui = u;
     if (S.loading) {
-      u.panelApi = u.panel({ step: 0, total: u.total, title: 'Load', hint: 'Reading images. The next steps open when this finishes.', body: (t, host) => { host.innerHTML = '<div class="skel" style="height:120px"></div><div class="skel" style="height:64px"></div>'; } });
+      u.panelApi = u.panel({ step: 0, total: u.total, title: 'Load', hint: 'Reading images. The next steps open when this finishes.', body: (t, host) => {
+        host.innerHTML = `<p class="hint">Frames are kept in this browser. Opening them again takes a moment, without a new download.</p><button class="btn ghost" id="stop">Stop loading</button>`;
+        host.querySelector('#stop').onclick = startOver;
+      } });
       u.stage.innerHTML = busyHTML(esc(S.loading.label), `${S.loading.done.toLocaleString('en')} of ${S.loading.total.toLocaleString('en')} images`);
       startOrbs(u.stage, 64);
       setBusy(u.stage, { progress: S.loading.done / S.loading.total });

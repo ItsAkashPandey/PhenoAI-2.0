@@ -1,40 +1,82 @@
-// Decodes images off the main thread, keeps small thumbnails and answers
+// Hands frames to a few decoding helpers, keeps the small copies they return and answers
 // measurement, registration and segmentation requests against them.
 
-import { readExif } from './exif.js';
-import { quality, rasterPolygon, autoRois, decodeMask, encodeMask, vegetationMask, kmeansRegions, suggestRegions } from './pixels.js';
-import { decodeNdviImage, shiftField, trackShifts } from './vision.js';
+import { rasterPolygon, decodeMask, encodeMask, vegetationMask, kmeansRegions, suggestRegions } from './pixels.js';
+import { shiftField, trackShifts } from './vision.js';
+import { decode, channelMeans, readFrame } from './decode.js';
+import { trim } from '../lib/store.js';
 
 const store = new Map(); // id -> { rgb, w, h, type, ndvi? }
 const shifts = new Map(); // id -> { dx, dy } in thumbnail pixels
 const maskCache = new Map();
 let width = 160;
 
-// `thumb` (a width in pixels) also returns a small WebP of the frame, made from the same
-// decode, so previews never have to fetch or decode the full-size image again.
-async function decode(blob, w, thumb = 0) {
-  let bmp;
-  const first = Math.max(w, thumb);
-  try { bmp = await createImageBitmap(blob, { resizeWidth: first, resizeQuality: 'medium' }); }
-  catch { bmp = await createImageBitmap(blob); }
-  let src = bmp, thumbBlob = null;
-  if (thumb) {
-    const th = Math.max(1, Math.round((bmp.height / bmp.width) * thumb));
-    const tc = new OffscreenCanvas(thumb, th);
-    tc.getContext('2d').drawImage(bmp, 0, 0, thumb, th);
-    try { thumbBlob = await tc.convertToBlob({ type: 'image/webp', quality: 0.8 }); } catch { thumbBlob = null; }
-    src = tc;
+// ---- decoding helpers -----------------------------------------------------------
+const HELPERS = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
+const KEEP_FRAMES = 6000; // about 450 MB at most
+let helpers = null;
+let run = 0; // raised on reset, so frames of an abandoned load are ignored
+let load = null; // { queue, total, done, batch }
+
+function startHelpers() {
+  if (helpers) return;
+  helpers = [];
+  try {
+    for (let i = 0; i < HELPERS; i++) {
+      const w = new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' });
+      const held = new Map();
+      const h = { busy: 0, ask: (item) => { held.set(item.id, item); w.postMessage({ run, item, width }); } };
+      w.onmessage = (e) => { h.busy--; held.delete(e.data.id); if (e.data.run === run) received(e.data); feed(); };
+      w.onerror = (e) => {
+        e.preventDefault?.();
+        helpers = helpers.filter((x) => x !== h);
+        if (!helpers.length) helpers = [here];
+        load?.queue.unshift(...held.values());
+        held.clear();
+        feed();
+      };
+      helpers.push(h);
+    }
+  } catch { helpers = [here]; } // no workers inside workers: decode in this one
+}
+const here = { busy: 0, ask: (item) => {
+  const mine = run;
+  readFrame(item, width).then((frame) => ({ frame }), (err) => ({ error: String(err?.message || err) })).then((r) => {
+    here.busy--;
+    if (mine === run) received({ id: item.id, ...r });
+    feed();
+  });
+} };
+
+function feed() {
+  if (!load) return;
+  // remote frames mostly wait on the network, local ones on the processor
+  const lanes = load.remote ? 4 : 2;
+  for (let k = 0; k < lanes; k++) for (const h of helpers) {
+    if (h.busy > k || !load.queue.length) continue;
+    h.busy++;
+    h.ask(load.queue.shift());
   }
-  const h = Math.max(1, Math.round((bmp.height / bmp.width) * w));
-  const canvas = new OffscreenCanvas(w, h);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(src, 0, 0, w, h);
-  const natural = [bmp.width, bmp.height];
-  bmp.close?.();
-  const rgba = ctx.getImageData(0, 0, w, h).data;
-  const rgb = new Uint8Array(w * h * 3);
-  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) { rgb[j] = rgba[i]; rgb[j + 1] = rgba[i + 1]; rgb[j + 2] = rgba[i + 2]; }
-  return { rgb, w, h, natural, thumb: thumbBlob };
+}
+
+let flushTimer = 0;
+function received({ id, frame, error }) {
+  if (!load) return;
+  load.done++;
+  if (frame) {
+    const { rgb, w, h, type, ndvi, thumb, natural, exifTime, gps, quality, whole } = frame;
+    store.set(id, { rgb, w, h, type, ndvi });
+    load.batch.push({ id, w, h, natural, thumb, exifTime, gps, quality, whole, ndviDecoded: type === 'NDVI' ? !!ndvi : undefined });
+  } else load.batch.push({ id, error });
+  if (load.done === load.total) flush();
+  else flushTimer ||= setTimeout(flush, 120);
+}
+function flush() {
+  clearTimeout(flushTimer); flushTimer = 0;
+  if (!load) return;
+  const { done, total } = load;
+  self.postMessage({ type: 'items', items: load.batch.splice(0), done, total });
+  if (done === total) { load = null; trim('frames', KEEP_FRAMES); }
 }
 
 function baseMask(roi, w, h) {
@@ -72,80 +114,27 @@ function shifted(mask, w, h, dx, dy) {
   return out;
 }
 
-function channelMeans(img, mask) {
-  let r = 0, g = 0, b = 0, n = 0, clip = 0, nd = 0, ndn = 0;
-  const { rgb, ndvi } = img;
-  const N = img.w * img.h;
-  for (let i = 0; i < N; i++) {
-    if (mask && !mask[i]) continue;
-    const p = i * 3;
-    r += rgb[p]; g += rgb[p + 1]; b += rgb[p + 2]; n++;
-    if (rgb[p] >= 250 || rgb[p + 1] >= 250 || rgb[p + 2] >= 250) clip++;
-    if (ndvi) { const v = ndvi[i]; if (Number.isFinite(v)) { nd += v; ndn++; } }
-  }
-  if (!n) return null;
-  return { r: r / n, g: g / n, b: b / n, n, clip: clip / n, ndvi: ndn > n * 0.2 ? nd / ndn : null };
-}
-
 self.onmessage = async (e) => {
   const msg = e.data;
   if (msg.type === 'reset') {
+    run++;
+    load = null;
+    clearTimeout(flushTimer); flushTimer = 0;
     store.clear(); shifts.clear(); maskCache.clear();
     width = msg.width || 160;
     return;
   }
 
   if (msg.type === 'add') {
-    let done = 0;
-    const total = msg.items.length;
-    const batch = [];
-    const queue = msg.items.slice();
-    const one = async (item) => {
-      try {
-        const blob = item.file || (await (await fetch(item.url)).blob());
-        let exif = null;
-        try { exif = readExif(await blob.slice(0, 196608).arrayBuffer()); } catch { /* none */ }
-        let img;
-        if (item.type === 'NDVI') {
-          const big = await decode(blob, width * 2);
-          const dec = decodeNdviImage(big.rgb, big.w, big.h);
-          img = await decode(blob, width);
-          if (dec) {
-            // bring the decoded values down to thumbnail size and drop the legend rows
-            const h = Math.round(width * 0.75);
-            const vals = new Float32Array(width * h);
-            for (let y = 0; y < h; y++) for (let x = 0; x < width; x++) {
-              let s2 = 0, c = 0;
-              for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
-                const v = dec.values[(y * 2 + dy) * dec.w + x * 2 + dx];
-                if (Number.isFinite(v)) { s2 += v; c++; }
-              }
-              vals[y * width + x] = c ? s2 / c : NaN;
-            }
-            img = { ...img, rgb: img.rgb.slice(0, width * h * 3), h, ndvi: vals };
-          }
-          img.thumb = (await decode(blob, 8, 320)).thumb;
-        } else {
-          img = await decode(blob, width, 320);
-        }
-        img.type = item.type;
-        const thumb = img.thumb;
-        delete img.thumb;
-        store.set(item.id, img);
-        batch.push({
-          id: item.id, w: img.w, h: img.h, natural: img.natural, thumb,
-          exifTime: exif?.time ?? null, gps: exif?.lat != null ? [exif.lat, exif.lon] : null,
-          quality: quality(img.rgb, img.w, img.h), whole: channelMeans(img, null), ndviDecoded: item.type === 'NDVI' ? !!img.ndvi : undefined,
-        });
-      } catch (err) {
-        batch.push({ id: item.id, error: String(err?.message || err) });
-      }
-      done++;
-      if (batch.length >= 12 || done === total) self.postMessage({ type: 'items', items: batch.splice(0), done, total });
-    };
-    // local files decode one at a time; remote frames are fetched four at a time
-    const lanes = msg.items.some((i) => i.url) ? 4 : 1;
-    await Promise.all(Array.from({ length: lanes }, async () => { while (queue.length) await one(queue.shift()); }));
+    startHelpers();
+    load = { queue: msg.items.slice(), total: msg.items.length, done: 0, batch: [], remote: msg.items.some((i) => i.url) };
+    if (!load.total) return flush();
+    feed();
+    return;
+  }
+
+  if (msg.type === 'drop') {
+    for (const id of msg.ids) { store.delete(id); shifts.delete(id); }
     return;
   }
 
@@ -195,18 +184,6 @@ self.onmessage = async (e) => {
     shifts.clear();
     for (const s of msg.shifts) shifts.set(s.id, { dx: Math.round(s.dx), dy: Math.round(s.dy) });
     self.postMessage({ type: 'set-shifts', token: msg.token });
-    return;
-  }
-
-  if (msg.type === 'auto-roi') {
-    const img = store.get(msg.id);
-    if (!img) return self.postMessage({ type: 'auto-roi', token: msg.token, error: 'Image not loaded.' });
-    const r = autoRois(img.rgb, img.w, img.h, msg.k || 3);
-    self.postMessage({
-      type: 'auto-roi', token: msg.token, w: img.w, h: img.h,
-      vegetation: encodeMask(r.vegetation),
-      zones: r.zones.map((z) => ({ rle: encodeMask(z.mask), share: z.share })),
-    });
     return;
   }
 

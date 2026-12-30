@@ -3,51 +3,29 @@
 
 import { S, emit, activeItems, fmt } from './state.js';
 import { record } from './history.js';
-import { qualityFlags } from '../engine/pixels.js';
+import { applyCleaning, RULES_DEFAULT, RULES_PAPER } from './cleaning.js';
 import { TimeChart } from '../charts/timechart.js';
 import { thumbUrl } from './files.js';
 import { virtualGrid } from './vgrid.js';
 import { esc, I } from '../shell.js';
 
 const FLAGS = [
+  ['cast', 'Colour fault', 'A colour channel is missing, or the camera was in night mode.'],
   ['dark', 'Dark', 'Too little light: dawn, dusk, heavy cloud.'],
   ['overexposed', 'Overexposed', 'A large share of saturated pixels.'],
   ['blurred', 'Blurred', 'Low Laplacian variance: water on the lens or lost focus.'],
-  ['fog', 'Fog or haze', 'Low contrast and low colour saturation.'],
+  ['fog', 'Fog or haze', 'Washed-out colour together with little contrast or detail.'],
   ['snow', 'Snow', 'Bright, low-saturation pixels over the ground.'],
 ];
-const RULES_DEFAULT = { dark: 45, clipped: 0.25, blurRatio: 0.35, fogRatio: 0.45, snow: 0.3 };
-const RULES_PAPER = { dark: 70, clipped: 0.25, blurRatio: 0.35, fogRatio: 0.45, snow: 0.15 };
-S.qc ||= { ...RULES_DEFAULT };
+const FLAG_NAME = Object.fromEntries(FLAGS.map(([k, label]) => [k, label.toLowerCase()]));
 
-export function applyCleaning() {
-  const items = activeItems();
-  const byType = new Map();
-  for (const it of items) {
-    if (!it.quality) continue;
-    if (!byType.has(it.type)) byType.set(it.type, []);
-    byType.get(it.type).push(it);
-  }
-  for (const group of byType.values()) {
-    const flags = qualityFlags(group.map((i) => i.quality), S.qc);
-    group.forEach((it, k) => { it.flags = flags[k]; });
-  }
-  for (const it of items) {
-    const h = it.time != null ? ((it.time % 1) + 1) % 1 * 24 : null;
-    it.outside = h == null || h < S.hours[0] || h > S.hours[1];
-    const auto = it.outside || (it.flags || []).some((f) => S.exclude[f]);
-    it.excluded = it.manual != null ? it.manual : auto;
-  }
-  S.dirty.measure = true;
-}
-
-const gccOf = (i) => i.whole.g / (i.whole.r + i.whole.g + i.whole.b);
+const gccOf = (i) => i.whole.g / (i.whole.r + i.whole.g + i.whole.b || 1);
 let preview = null;
 
 function tile(it) {
   return `<button class="thumb ${it.excluded ? 'excluded' : ''}" type="button" data-id="${it.id}" aria-pressed="${!it.excluded}" aria-label="${it.excluded ? 'Keep' : 'Remove'} image from ${fmt.stamp(it.time)}">
     <img src="${thumbUrl(it)}" alt="" loading="lazy" decoding="async">
-    <span class="tags">${(it.flags || []).map((f) => `<span class="tag">${f}</span>`).join('')}${it.manual != null ? '<span class="tag">by hand</span>' : ''}</span>
+    <span class="tags">${(it.flags || []).map((f) => `<span class="tag">${FLAG_NAME[f]}</span>`).join('')}${it.manual != null ? '<span class="tag">by hand</span>' : ''}</span>
     <span class="state">${it.excluded ? I.x : I.check}</span>
     <span class="cap">${fmt.stamp(it.time)}</span></button>`;
 }
@@ -90,7 +68,7 @@ export default {
               <div class="opt-list">${FLAGS.map(([k, label, why]) => `<label class="opt"><input class="switch" type="checkbox" data-f="${k}" ${S.exclude[k] ? 'checked' : ''}><span><b>${label}</b><small>${why}</small></span><span class="n">${count(k)}</span></label>`).join('')}</div></div>
             <p class="hint">${fmt.int(items.filter((i) => i.outside).length)} frames outside ${S.hours[0]}:00 to ${S.hours[1]}:00 are left out. Change the hours in Load. Click any image below to keep or remove it.</p>`;
           host.querySelectorAll('[data-f]').forEach((cb) => cb.addEventListener('change', () => {
-            record(`${cb.checked ? 'Remove' : 'Keep'} ${cb.dataset.f} frames`, () => { S.exclude[cb.dataset.f] = cb.checked; });
+            record(`${cb.checked ? 'Remove' : 'Keep'} frames: ${FLAG_NAME[cb.dataset.f]}`, () => { S.exclude[cb.dataset.f] = cb.checked; });
             emit('rerender');
           }));
         } else {
@@ -106,7 +84,7 @@ export default {
               ${slider('dark', 'Dark below brightness', 20, 100, 1, (v) => v)}
               ${slider('clipped', 'Overexposed above', 0.05, 0.6, 0.01, (v) => `${Math.round(v * 100)}% white`)}
               ${slider('blurRatio', 'Blurred below sharpness', 0.1, 0.8, 0.05, (v) => `${Math.round(v * 100)}% of median`)}
-              ${slider('fogRatio', 'Fog below contrast', 0.1, 0.8, 0.05, (v) => `${Math.round(v * 100)}% of median`)}
+              ${slider('fogRatio', 'Fog below contrast or detail', 0.1, 0.8, 0.05, (v) => `${Math.round(v * 100)}% of median`)}
               ${slider('snow', 'Snow above', 0.05, 0.6, 0.01, (v) => `${Math.round(v * 100)}% of frame`)}
             </div>`;
           host.querySelector('#preset').addEventListener('click', (e) => {
@@ -131,7 +109,7 @@ export default {
     const ch = new TimeChart(ui.stage.querySelector('#qc-chart'), { height: 360, yLabel: 'GCC, whole image' });
     ch.update({ series: [
       { id: 'kept', label: 'Kept', kind: 'dots', r: 2.6, color: '#0f6b3a', opacity: 0.85, points: rgb.filter((i) => !i.excluded).map((i) => ({ t: i.time, v: gccOf(i), id: i.id })), primary: true },
-      { id: 'out', label: 'Removed', kind: 'dots', r: 3, hollow: true, color: '#c2410c', points: rgb.filter((i) => i.excluded).map((i) => ({ t: i.time, v: gccOf(i), id: i.id })) },
+      { id: 'out', label: 'Removed', kind: 'dots', r: 3, hollow: true, edge: true, color: '#c2410c', points: rgb.filter((i) => i.excluded).map((i) => ({ t: i.time, v: gccOf(i), id: i.id })) },
     ] });
     // a small preview that rides next to the pointer, on the side away from the dots it would cover
     const view = ui.stage.querySelector('.clean-view');
@@ -162,7 +140,7 @@ export default {
       if (preview !== best.id) {
         preview = best.id;
         peek.querySelector('img').src = thumbUrl(best);
-        peek.querySelector('figcaption').textContent = `${fmt.stamp(best.time)}${best.flags?.length ? `, ${best.flags.join(', ')}` : ''}${best.excluded ? ', removed' : ''}`;
+        peek.querySelector('figcaption').textContent = `${fmt.stamp(best.time)}${best.flags?.length ? `, ${best.flags.map((f) => FLAG_NAME[f]).join(', ')}` : ''}${best.excluded ? ', removed' : ''}`;
       }
       if (peek.hidden) { peek.hidden = false; place(); pos.shown = true; }
     });

@@ -4,7 +4,8 @@ import '../styles/studio.css';
 import { S, on, emit, setStep } from './state.js';
 import { initFrame, beginStep, renderStepBar } from './frame.js';
 import { undo, redo, canUndo, canRedo } from './history.js';
-import files, { loadSample, loadStation, loadPhenocam, loadArchive } from './files.js';
+import files, { loadSample, loadStation, loadPhenocam, loadArchive, openProject, handle } from './files.js';
+import { openInTab } from './session.js';
 import clean from './clean.js';
 import aoi from './aoi.js';
 import extract from './extract.js';
@@ -56,7 +57,7 @@ function show(i) {
   history.replaceState(null, '', `${location.search}#${current.id}`);
 }
 
-on('step', (i) => show(i));
+on('step', (i) => { show(i); scrollTo(0, 0); });
 on('refresh-steps', renderSteps);
 on('rerender', () => show(S.step));
 
@@ -131,19 +132,12 @@ dlg.querySelector('form').addEventListener('submit', async (e) => {
 // ---- deep links from the map and the home page --------------------------------------
 const params = new URLSearchParams(location.search);
 show(0);
-(async () => {
-  try {
-    if (params.get('sample')) { await loadSample(); setStep(1); }
-    else if (params.get('archive')) {
-      const cam = params.get('archive');
-      if (params.get('from') && params.get('to')) { await loadArchive({ camera: cam, from: params.get('from'), to: params.get('to'), perDay: 'noon', types: ['RGB'] }); setStep(1); }
-      else { S.pendingArchive = cam; emit('rerender'); }
-    } else if (params.get('station')) { await loadStation(params.get('station')); setStep(4); }
-    else if (params.get('roi')) { await loadPhenocam(params.get('roi'), params.get('lat'), params.get('lon')); setStep(4); }
-  } catch (err) {
-    toast(err.message, { error: true });
-    emit('rerender');
-  }
-})();
-
-export { esc };
+const reloaded = ['reload', 'back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type);
+if (reloaded && openInTab()) handle(() => openProject(openInTab()));
+else if (params.get('sample')) handle(loadSample, { then: 1 });
+else if (params.get('archive')) {
+  const camera = params.get('archive');
+  if (params.get('from') && params.get('to')) handle(() => loadArchive({ camera, from: params.get('from'), to: params.get('to'), perDay: 'noon', types: ['RGB'] }), { then: 1 });
+  else { S.pendingArchive = camera; emit('rerender'); }
+} else if (params.get('station')) handle(() => loadStation(params.get('station')), { then: 4 });
+else if (params.get('roi')) handle(() => loadPhenocam(params.get('roi'), params.get('lat'), params.get('lon')), { then: 4 });

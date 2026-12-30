@@ -57,7 +57,7 @@ const fmtDate = (t) => new Date(t * 864e5).toLocaleDateString('en-GB', { day: 'n
 export class TimeChart {
   constructor(host, opts = {}) {
     this.host = host;
-    this.o = { height: 360, pad: [32, 24, 44, 64], yLabel: '', yFormat: (v) => v.toFixed(3), y2Format: (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)), legend: true, zoom: true, ...opts };
+    this.o = { height: 360, pad: [32, 24, 44, 64], yLabel: '', yFormat: (v) => v.toFixed(3), y2Format: (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)), legend: true, zoom: true, ...opts };
     this.data = { series: [] };
     this.hiddenIds = new Set();
     this.zoomDom = null;
@@ -107,7 +107,10 @@ export class TimeChart {
     }
     if (d.xDomain) [t0, t1] = d.xDomain;
     if (this.zoomDom) [t0, t1] = this.zoomDom;
-    for (const s of this.visible()) {
+    // rejected points (`edge`) never set the scale; those outside it are drawn at the border
+    const shown = this.visible();
+    const scaled = shown.some((s) => !s.edge && s.axis !== 'y2' && s.points.length) ? shown.filter((s) => !s.edge) : shown;
+    for (const s of scaled) {
       for (const p of s.points) {
         if (!Number.isFinite(p.t) || p.t < t0 || p.t > t1) continue;
         const vals = s.kind === 'band' ? [p.lo, p.hi] : [p.v];
@@ -170,10 +173,11 @@ export class TimeChart {
     }
     if (hasY2) {
       const zT = niceTicks(dom.z0, dom.z1, Math.max(3, Math.floor((H - pt - pb) / 52)));
+      const places = Math.max(0, Math.min(4, -Math.floor(Math.log10(zT.step) + 1e-9) + (/^2\.?5/.test(zT.step.toExponential()) ? 1 : 0)));
       for (const v of zT.ticks) {
         if (v < dom.z0 || v > dom.z1) continue;
         const tx = el('text', { x: W - pr + 12, y: z(v) + 4, class: 'tc-tick tc-y2' }, gGrid);
-        tx.textContent = this.o.y2Format(v);
+        tx.textContent = v.toFixed(places);
       }
     }
     for (const tk of timeTicks(dom.t0, dom.t1, W - pl - pr)) {
@@ -235,12 +239,13 @@ export class TimeChart {
           prev = p;
         }
         el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': s.width ?? 2, 'stroke-dasharray': s.dash, opacity: s.opacity ?? 1, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, plot);
+        if (s.dots) for (const p of pts) if (Number.isFinite(p.v)) el('circle', { cx: x(p.t).toFixed(1), cy: sy(p.v).toFixed(1), r: 3, fill: s.color }, plot);
       } else {
         const r = s.r ?? 2.6;
         let d = '';
         for (const p of pts) {
           if (!Number.isFinite(p.v)) continue;
-          const cx = x(p.t), cy = sy(p.v);
+          const cx = x(p.t), cy = s.edge ? Math.max(pt + r, Math.min(H - pb - r, sy(p.v))) : sy(p.v);
           d += `M${(cx - r).toFixed(1)} ${cy.toFixed(1)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
         }
         el('path', s.hollow ? { d, fill: 'none', stroke: s.color, 'stroke-width': 1.4, opacity: s.opacity ?? 1 } : { d, fill: s.color, opacity: s.opacity ?? 1 }, plot);
@@ -337,7 +342,7 @@ export class TimeChart {
       }
       if (best && bd <= (s.snap ?? 6)) {
         rows.push([s.label || s.id, s.format ? s.format(best.v) : (s.axis === 'y2' ? this.o.y2Format : this.o.yFormat)(best.v), s.color]);
-        hits.push({ cx: x(best.t), cy: (s.axis === 'y2' ? z : y)(best.v), color: s.color });
+        hits.push({ cx: x(best.t), cy: Math.max(pt, Math.min(H - pb, (s.axis === 'y2' ? z : y)(best.v))), color: s.color });
       }
     }
     const cx = x(snapT);

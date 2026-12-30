@@ -40,9 +40,3 @@
 .tc-tip em { font-style: normal; margin-left: auto; padding-left: 16px; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 500; }
 .tc-tip[hidden] { display: none; }
 
-.on-stage .tc-grid line { stroke: rgb(255 255 255 / 0.08); }
-.on-stage .tc-tick { fill: rgb(238 240 238 / 0.55); }
-.on-stage .tc-label { fill: rgb(238 240 238 / 0.75); }
-.on-stage .tc-cross { stroke: #fff; }
-.on-stage .tc-legend button { color: var(--stage-ink-2); }
-.on-stage .tc-legend button:hover { background: rgb(255 255 255 / 0.06); }

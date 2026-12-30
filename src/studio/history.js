@@ -7,12 +7,15 @@ const LIMIT = 80;
 const past = [];
 const future = [];
 
+// drawn overlays and decoded masks (names starting with _) are rebuilt, not remembered
+export const plain = (k, v) => (k[0] === '_' ? undefined : v);
+
 function snap() {
   return {
-    rois: JSON.stringify(S.rois.map(({ _canvas, ...r }) => r)),
+    rois: JSON.stringify(S.rois, plain),
     manual: JSON.stringify(S.items.filter((i) => i.manual != null).map((i) => [i.id, i.manual])),
     rules: JSON.stringify({ exclude: S.exclude, hours: S.hours, qc: S.qc }),
-    extract: JSON.stringify({ calibrate: S.calibrate, follow: S.follow, index: S.index, stat: S.stat, roiId: S.roiId }),
+    extract: JSON.stringify({ calibrate: S.calibrate, follow: S.follow, index: S.index, stat: S.stat, window: S.window, agg: S.agg, roiId: S.roiId }),
     options: JSON.stringify(S.options),
     edits: JSON.stringify(S.edits),
     chosen: JSON.stringify(S.analysis?.seasons?.map((s) => s.chosen ?? null) ?? null),
