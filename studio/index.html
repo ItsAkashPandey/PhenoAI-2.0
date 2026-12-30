@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Studio | PhenoAI 2.0</title>
+  <meta name="description" content="Process phenocam images in the browser: read file names, remove bad frames, draw the area, extract indices, fit curves and get phenophase dates." />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+  <meta property="og:title" content="PhenoAI 2.0 Studio" />
+  <meta property="og:description" content="From a folder of phenocam images to phenophase dates, in the browser." />
+  <meta property="og:image" content="../og.jpg" />
+  <script type="module" crossorigin src="/PhenoAI-2.0/assets/studio-CuDsQO_X.js"></script>
+  <link rel="modulepreload" crossorigin href="/PhenoAI-2.0/assets/shell-CCYxgl19.js">
+  <link rel="modulepreload" crossorigin href="/PhenoAI-2.0/assets/series-DKlOxh51.js">
+  <link rel="modulepreload" crossorigin href="/PhenoAI-2.0/assets/orb-CQAU_Bl7.js">
+  <link rel="modulepreload" crossorigin href="/PhenoAI-2.0/assets/nomenclature-D2jOcjUN.js">
+  <link rel="modulepreload" crossorigin href="/PhenoAI-2.0/assets/seasons-BmrlDifQ.js">
+  <link rel="stylesheet" crossorigin href="/PhenoAI-2.0/assets/shell-Dqv8QJJK.css">
+  <link rel="stylesheet" crossorigin href="/PhenoAI-2.0/assets/studio-BYj-qKrd.css">
+</head>
+<body class="studio-app">
+  <a class="skip" href="#insp">Skip to step settings</a>
+  <header class="sbar">
+    <a class="brand" id="home-link" href="../" aria-label="PhenoAI home page"></a>
+    <nav class="sbar-nav" aria-label="Site">
+      <a href="../">Home</a><a href="../explore/">Map</a><a href="../about/">Method</a>
+    </nav>
+    <span class="vsep" aria-hidden="true"></span>
+    <label class="sr" for="proj-name">Project name</label>
+    <input id="proj-name" class="proj" value="Untitled season" maxlength="80" spellcheck="false" />
+    <div class="sbar-actions">
+      <button class="icon-btn" type="button" id="undo" aria-label="Undo" data-tip="Undo" data-kbd="Ctrl Z" disabled></button>
+      <button class="icon-btn" type="button" id="redo" aria-label="Redo" data-tip="Redo" data-kbd="Ctrl Shift Z" disabled></button>
+      <span class="vsep" aria-hidden="true"></span>
+      <button class="btn sm plain" type="button" id="feedback-btn">Feedback</button>
+    </div>
+  </header>
+  <nav class="stepwrap" id="steps" aria-label="Processing steps"></nav>
+  <main id="studio" class="studio">
+    <aside id="insp" class="insp" aria-label="Step settings" tabindex="-1"></aside>
+    <div id="rz-insp" class="rz rz-x" aria-label="Resize settings panel"></div>
+    <section class="work">
+      <div id="stage" class="stage" aria-live="polite"></div>
+    </section>
+  </main>
+</body>
+</html>

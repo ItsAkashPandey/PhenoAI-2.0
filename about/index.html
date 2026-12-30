@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Method and data | PhenoAI 2.0</title>
+  <meta name="description" content="Processing steps, indices, curve models and phenophase definitions used by PhenoAI 2.0." />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+  <meta property="og:title" content="Method and data | PhenoAI 2.0" />
+  <meta property="og:image" content="../og.jpg" />
+  <script type="module" crossorigin src="/PhenoAI-2.0/assets/about-CkInJy9D.js"></script>
+  <link rel="modulepreload" crossorigin href="/PhenoAI-2.0/assets/shell-CCYxgl19.js">
+  <link rel="stylesheet" crossorigin href="/PhenoAI-2.0/assets/shell-Dqv8QJJK.css">
+  <link rel="stylesheet" crossorigin href="/PhenoAI-2.0/assets/page-aFgCtW1-.css">
+</head>
+<body class="page">
+  <main id="main">
+    <header class="page-head wrap">
+      <h1 class="heading-1 page-title">Method and data</h1>
+      <p class="body-lg">PhenoAI 2.0 is the browser version of PhenoAI, a Python package for phenocam images (Kumar et al., 2025), with the wheat processing of the PlanetScope study (Kumar et al., 2026). This page lists each step, the formulas and the data sources.</p>
+    </header>
+    <div class="wrap doc">
+      <nav class="toc" aria-label="On this page">
+        <a href="#method">Steps</a><a href="#aoi">Area of interest</a><a href="#models">Curve models</a><a href="#phases">Phenophases</a><a href="#data">Data sources</a><a href="#privacy">Privacy</a><a href="#cite">Citation</a><a href="#contact">Contact</a>
+      </nav>
+      <div class="prose">
+        <section id="method">
+          <h2>Steps</h2>
+          <h3>1. Load</h3>
+          <p>Camera name, image type and time are read from the file name, for example <code>Photo2_2026_02_10_12_15_51_ir.jpg</code> or <code>harvard_2020_06_01_120005.jpg</code>. If the name has no type, the folder name is used (RGB, IR, NDVI, Color). If it has no time, the EXIF time is used. IR and NDVI images taken within 3 minutes of an RGB image are paired with it.</p>
+          <h3>2. Clean</h3>
+          <div class="tbl-scroll"><table class="tbl-doc">
+            <thead><tr><th>Flag</th><th>Rule</th></tr></thead>
+            <tbody>
+              <tr><td>Colour fault</td><td>One colour channel below 45% of its usual share, or a grey night-mode frame from a colour camera. These are found first and left out of the camera medians used below.</td></tr>
+              <tr><td>Dark</td><td>Mean brightness below 45 of 255 (70 with the PhenoAI paper preset)</td></tr>
+              <tr><td>Overexposed</td><td>More than 25% of pixels at 250 or above, in the lower 60% of the frame so that a bright sky does not count</td></tr>
+              <tr><td>Blurred</td><td>Sharpness (variance of the Laplacian) below 35% of the camera median</td></tr>
+              <tr><td>Fog or haze</td><td>Contrast below 45% of the camera median with low saturation, or colour below 65% and sharpness below 45% of the medians together</td></tr>
+              <tr><td>Snow</td><td>More than 30% bright, colourless pixels (15% with the paper preset)</td></tr>
+              <tr><td>Time of day</td><td>Outside the chosen hours (default 09:00 to 16:00)</td></tr>
+            </tbody></table></div>
+          <p>Every threshold can be changed in Clean, Thresholds, and any single frame can be kept or removed. A station archive loads three images a day by default, spread over the chosen hours. With one image a day, a faulty noon frame is replaced by the next one of that day.</p>
+          <h3>3. Area</h3>
+          <p>The part of the image to measure, drawn on one reference frame. See Area of interest below.</p>
+          <h3>4. Extract</h3>
+          <p>Mean R, G and B inside the area are calculated for each image, then the indices:</p>
+          <div class="formula">GCC = G / (R + G + B)<br>RCC = R / (R + G + B)<br>BCC = B / (R + G + B)<br>ExG = 2·GCC − RCC − BCC<br>GRVI = (G − R) / (G + R)<br>VCI = G / (R + B)<br>RGBVI = (G² − B·R) / (G² + B·R)<br>Camera NDVI = (NIR − R) / (NIR + R)</div>
+          <p>NDVI images with a colour bar are converted back to values by matching each pixel to the bar. Daily values are the mean, standard deviation and the 5th, 10th, 25th, 50th, 75th, 90th and 95th percentiles of that day’s images.</p>
+          <p>Leaves change over days, not between two images. So an image is left out when its red or blue share is more than 3.5 robust standard deviations away from the median of the 10 days before and after it. Such jumps come from the sensor, haze or a wrong white balance. The series used for fitting is the median of every 3 days. The mean, the 90th percentile, daily values and a 3, 5 or 15 day moving mean can be chosen instead.</p>
+          <h3>5. Seasons and outliers</h3>
+          <p>Outliers are removed with a moving median ± 3 MAD (default) or a moving IQR rule. Seasons are split at the low points of a 41-day smoothed curve. A low point counts only if it is at least 20% of the amplitude deep and also deeper than the noise of that record could make by chance, so a hazy or evergreen series is not cut into false seasons, while two crops a year and a November to April season each stay whole. Forest cameras start with calendar years. A custom start date is also available.</p>
+          <h3>6. Fit and phenophases</h3>
+          <p>Every model is fitted to each season from several starting points. The double logistic is shown for every complete season. A season that is cut short gets the simplest model within 2 AICc of the best one. Any other model can be chosen. Optional Savitzky–Golay smoothing (15 days, order 2) can be applied before fitting. Uncertainty of SOS, peak and EOS comes from 100 bootstrap refits on the residuals.</p>
+        </section>
+
+        <section id="aoi">
+          <h2>Area of interest</h2>
+          <h3>Drawing</h3>
+          <p>Polygons and rectangles, stored relative to the image size so one area fits every frame of a camera. Corners can be dragged, added at edge midpoints, deleted by double-click and nudged with the arrow keys. Every edit can be undone.</p>
+          <h3>Camera shift</h3>
+          <p>Each frame is aligned to the reference frame by phase correlation. A shift counts only if it is clearly better than no shift, and a 5-frame moving median removes single-frame errors. Areas then move with the camera.</p>
+          <h3>White panel calibration</h3>
+          <p>Mark the white reference panel. Each colour channel in the area is divided by the same channel on the panel in the same frame before indices are calculated, R<sub>cal</sub> = R<sub>scene</sub> / R<sub>panel</sub>. The panel must see the same light as the plants, so an image is calibrated only when no more than 2% of the panel is saturated, all its channels are between 60 and 245 of 255, and its brightness relative to the plants is within 35% of the usual ratio. The others had the panel in glare, or in shade while the plants were in sun.</p>
+          <div class="formula">GCC<sub>cal</sub> = (G/G<sub>p</sub>) / (R/R<sub>p</sub> + G/G<sub>p</sub> + B/B<sub>p</sub>)</div>
+        </section>
+
+        <section id="models">
+          <h2>Curve models</h2>
+          <div class="tbl-scroll"><table class="tbl-doc">
+            <thead><tr><th>Model</th><th>Equation</th><th>Use for</th></tr></thead>
+            <tbody>
+              <tr><td>Double logistic (Beck et al. 2006)</td><td><code>m + (M−m)·(σ(k₁(t−S)) + σ(−k₂(t−A)) − 1)</code></td><td>One rise and one fall per season</td></tr>
+              <tr><td>Double logistic with greendown (Elmore et al. 2012)</td><td><code>m₁ + (m₂ − m₇t)·(σ((t−m₃)/m₄) − σ((t−m₅)/m₆))</code></td><td>Slow decline during summer</td></tr>
+              <tr><td>Piecewise logistic (Zhang et al. 2003)</td><td>separate logistic before and after the peak</td><td>Asymmetric seasons</td></tr>
+              <tr><td>Asymmetric Gaussian (Jönsson &amp; Eklundh 2002)</td><td><code>b + a·exp(−(|t−c|/w)^p)</code>, own w and p per side</td><td>Short, peaked seasons</td></tr>
+              <tr><td>Single logistic</td><td><code>b + a·σ(k(t−c))</code></td><td>Records with only green-up or only senescence</td></tr>
+              <tr><td>Penalised spline, GAM (Eilers &amp; Marx 1996)</td><td>cubic B-splines, smoothing by GCV</td><td>Several peaks, regrowth after cutting</td></tr>
+              <tr><td>Savitzky–Golay (Chen et al. 2004)</td><td>moving quadratic on a daily grid</td><td>Smoothing without a parametric shape</td></tr>
+            </tbody></table></div>
+          <p>Parametric models are fitted by bounded Levenberg–Marquardt least squares. Standard errors come from s²(JᵀJ)⁻¹ at the solution, and 95% intervals from the t distribution. In the Fit step you can move each parameter with a slider and refit from that point.</p>
+        </section>
+
+        <section id="phases">
+          <h2>Phenophases</h2>
+          <div class="tbl-scroll"><table class="tbl-doc">
+            <thead><tr><th>Output</th><th>Definition</th></tr></thead>
+            <tbody>
+              <tr><td>SOS, EOS</td><td>Date the curve crosses the chosen share of amplitude, with separate spring and autumn baselines. Presets 10, 20, 25 and 50%; PhenoAI used 20% in its case study.</td></tr>
+              <tr><td>10, 25, 50, 75, 90%</td><td>Same rule at fixed levels, rising and falling</td></tr>
+              <tr><td>Max green-up / senescence rate</td><td>Date of the largest daily rise and fall</td></tr>
+              <tr><td>Green-up, maturity, senescence, dormancy</td><td>Extremes of the rate of change of curvature (Zhang et al. 2003)</td></tr>
+              <tr><td>Peak</td><td>Date and value of the curve maximum</td></tr>
+              <tr><td>Length of season</td><td>EOS − SOS in days</td></tr>
+              <tr><td>Area under curve</td><td>Integral above the spring baseline from SOS to EOS</td></tr>
+              <tr><td>GDD at SOS and peak</td><td>Growing degree days from season start, when weather is added</td></tr>
+            </tbody></table></div>
+        </section>
+
+        <section id="data">
+          <h2>Data sources</h2>
+          <div class="tbl-scroll"><table class="tbl-doc">
+            <thead><tr><th>Source</th><th>Used for</th><th>Access</th></tr></thead>
+            <tbody>
+              <tr><td>PhenoCam Network</td><td>Site list, regions of interest and the daily GCC of every published region</td><td>API and data archive, copy updated weekly</td></tr>
+              <tr><td>AmeriFlux</td><td>Tower locations and the towers nearest your site; your BASE or FLUXNET files</td><td>API; data download needs a free account</td></tr>
+              <tr><td>MODIS (ORNL DAAC)</td><td>NDVI and EVI (MOD13Q1 from Terra and MYD13Q1 from Aqua, together one composite every 8 days), GPP (MOD17A2HGF), LAI and FPAR (MCD15A2H), land surface temperature (MOD11A2), evapotranspiration (MOD16A2GF). For the current year MOD17A2H and MOD16A2 stand in for the gap-filled products. Each value is weighted by its own quality flags: cloud, snow, shadow, heavy aerosol and the LAI backup algorithm count for little or nothing. A Whittaker smoother that follows the upper edge of the clear values then joins them into a daily line, because cloud can only lower a vegetation index. The observed values stay on the chart as dots.</td><td>Subset web service, 15 to 35 s per answer. Series for the PhenoAI towers are stored with the site.</td></tr>
+              <tr><td>ERA5 (Open-Meteo)</td><td>Daily temperature, rain, radiation, VPD, reference ET, soil moisture; degree days</td><td>API, CC BY 4.0</td></tr>
+              <tr><td>NASA POWER</td><td>Daily PAR, solar radiation, humidity, root-zone soil wetness</td><td>API, public domain</td></tr>
+              <tr><td>Open-Meteo elevation</td><td>Site elevation from the Copernicus 90 m DEM</td><td>API</td></tr>
+              <tr><td>Basemaps</td><td>OpenFreeMap and OpenStreetMap; Sentinel-2 cloudless 2020 by EOX</td><td>Tiles</td></tr>
+              <tr><td>PhenoAI tower stations</td><td>KVK Dhanauri, Shitlakhet, Simoncouche and IIT Roorkee image archives</td><td>Cloud storage. Research and teaching use; ask before commercial use.</td></tr>
+            </tbody></table></div>
+        </section>
+
+        <section id="privacy">
+          <h2>Privacy</h2>
+          <p>Your images are processed in the browser and are not uploaded. So that nothing has to be processed twice, the Studio keeps the last 12 projects, the measurements of each image and downloaded data in this browser's own storage. Load, Recent work removes one project or all of them. When you add weather, POWER, MODIS or elevation data, the site latitude and longitude are sent to that service. Forms send what you type to the project email. There is no tracking and no cookies.</p>
+        </section>
+
+        <section id="cite">
+          <h2>Citation</h2>
+          <div class="cite"><pre id="bib">@article{kumar2025phenoai,
+  title   = {PhenoAI: A deep learning Python framework to process close-range time-lapse PhenoCam data},
+  author  = {Kumar, Akash and Khare, Siddhartha and Rossi, Sergio},
+  journal = {Ecological Informatics},
+  volume  = {88},
+  pages   = {103134},
+  year    = {2025},
+  doi     = {10.1016/j.ecoinf.2025.103134}
+}</pre><button class="btn sm ghost" type="button" id="copy-bib">Copy BibTeX</button></div>
+          <p>For the wheat processing (panel calibration, camera NDVI), also cite Kumar et al. (2026), <a class="link" href="https://doi.org/10.1016/j.ecoinf.2026.103821" rel="noopener">Ecological Informatics 96, 103821</a>.</p>
+          <p>Python package: <a class="link" href="https://github.com/ItsAkashPandey/phenoAI-package" rel="noopener">GitHub</a>, PyPI <code>phenoai-package</code>. Use it for deep-learning segmentation of large archives.</p>
+        </section>
+
+        <section id="contact">
+          <h2>Contact</h2>
+          <p>Questions, collaboration, data requests or bugs. Write to <a class="link" href="mailto:hello@akashpandey.com">hello@akashpandey.com</a> or use the form below. Bugs can also go to <a class="link" href="https://github.com/ItsAkashPandey/PhenoAI-2.0/issues" rel="noopener">GitHub issues</a>.</p>
+          <form class="form" id="contact-form" novalidate>
+            <fieldset>
+              <legend class="sr">Message</legend>
+              <div class="row2">
+                <label class="field"><span>Name</span><input class="input" name="name" autocomplete="name" required><small class="error"></small></label>
+                <label class="field"><span>Email</span><input class="input" name="email" type="email" autocomplete="email" required><small class="error"></small></label>
+              </div>
+              <label class="field"><span>Topic</span><select class="select" name="topic"><option>Question</option><option>Collaboration</option><option>Data request</option><option>Bug</option><option>Feedback</option></select></label>
+              <label class="field"><span>Message</span><textarea class="textarea" name="message" required></textarea><small class="error"></small></label>
+              <div class="form-foot"><button class="btn accent" type="submit" id="contact-send">Send message</button><p class="small muted" id="contact-status" role="status"></p></div>
+            </fieldset>
+          </form>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
