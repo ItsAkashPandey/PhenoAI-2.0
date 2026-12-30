@@ -6,7 +6,7 @@ import { MODELS } from '../engine/models.js';
 import { parseTable } from '../engine/parsers.js';
 import { MODIS, nearby, elevation } from '../connectors/sources.js';
 import { TimeChart } from '../charts/timechart.js';
-import fit, { ensureAnalysis, analysisCurrent, activeFit } from './fit.js';
+import fit, { ensureAnalysis, analysisCurrent, activeFit, shownSeason } from './fit.js';
 import { allPhases, PHASES, methodText } from './phases.js';
 import { SERVICES, addService, contextLayers, layerPoints, fetching } from './drivers.js';
 import { exportWorkbook, exportCSV, exportProject, exportChart } from './exports.js';
@@ -115,7 +115,7 @@ export default {
   locked: () => fit.locked() || (analysisCurrent() && !S.analysis.seasons.length ? 'No season was found in Fit' : null),
   status: () => {
     if (!S.analysis?.seasons?.length) return '';
-    const f = activeFit(0);
+    const f = activeFit(shownSeason());
     return f?.metrics?.sos ? `SOS ${fmt.short(f.metrics.sos)}` : '';
   },
   async render(ui) {

@@ -48,6 +48,8 @@ export async function ensureAnalysis(onProgress) {
   return S.analysis;
 }
 
+export const shownSeason = () => focus;
+
 /** The fit used for a season: the chosen model, with any hand edits applied. */
 export function activeFit(si) {
   const s = S.analysis?.seasons[si];
