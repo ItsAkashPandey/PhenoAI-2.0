@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { inflateRawSync } from 'node:zlib';
 import { qualityFlags } from '../src/engine/pixels.js';
 import { analyze } from '../src/engine/analyze.js';
+import { phenometrics } from '../src/engine/phenology.js';
 import { chooseModel } from '../src/engine/models.js';
 import { dayNumber, detectSeasons, screen } from '../src/engine/series.js';
 import { MODIS, blocks, readSubset, toSeries } from '../src/connectors/modis.js';
@@ -101,4 +102,18 @@ test('the workbook is a valid zip with real numbers, and CSV cells are escaped',
   assert.match(xml, /<v>0\.4251<\/v>/);
   assert.match([...files.values()].join(''), /Field (&quot;|")A(&quot;|"), north &amp; south/);
   assert.match(toCSV(sheet), /"Field ""A"", north & south"/);
+});
+
+test('curvature dates stay on their own side of the season, also when the record starts late', () => {
+  const x = Array.from({ length: 330 }, (_, d) => d);
+  const y = x.map((d) => 0.34 + 0.12 / (1 + Math.exp(-0.12 * (d - 110))) - 0.12 / (1 + Math.exp(-0.1 * (d - 260))));
+  const whole = phenometrics(x, y, { method: 'curvature' });
+  assert.ok(whole.greenup < 110 && whole.maturity > 110 && whole.senescence < 260 && whole.dormancy > 260);
+  const cut = phenometrics(x.slice(106), y.slice(106), { method: 'curvature' });
+  assert.equal(cut.greenup, null);
+  assert.ok(cut.maturity > 110 && cut.dormancy > 260);
+  const open = phenometrics(x.slice(0, 190), y.slice(0, 190));
+  assert.ok(Math.abs(open.sos - 110) < 1);
+  assert.equal(open.pos, null);
+  assert.equal(open.eos, null);
 });

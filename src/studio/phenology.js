@@ -35,11 +35,14 @@ function sheet(list) {
 
 function ribbon(list) {
   const seasons = S.analysis.seasons;
-  return `<div class="ribbon">${list.map((p, i) => {
-    const s = seasons[i];
+  return `<div class="ribbon">${list.map((p) => {
+    const s = seasons[p.index];
     const span = s.t1 - s.t0;
     const pos = (t) => `${(((t - s.t0) / span) * 100).toFixed(2)}%`;
-    const a = p.greenupOnset ?? p.up10, b = p.maturity ?? p.up50, c = p.senescenceOnset ?? p.down50, d = p.dormancy ?? p.down10;
+    const a = p.greenupOnset ?? p.up10, d = p.dormancy ?? p.down10;
+    // a record that starts or ends inside the season is mature up to its own edge
+    const { gridX } = activeFit(p.index);
+    const b = p.maturity ?? p.up50 ?? gridX[0], c = p.senescenceOnset ?? p.down50 ?? gridX.at(-1);
     const seg = (t0, t1, color, label) => (t0 != null && t1 != null && t1 > t0 ? `<span style="left:${pos(t0)};width:${(((t1 - t0) / span) * 100).toFixed(2)}%;background:${color}" title="${label}: ${fmt.date(t0)} to ${fmt.date(t1)}"><em>${(t1 - t0) / span > 0.12 ? label : ''}</em></span>` : '');
     return `<div class="ribbon-row"><span><b>${esc(p.season)}</b></span><div class="ribbon-track" role="img" aria-label="${esc(p.season)}: green-up ${fmt.date(a)}, maturity ${fmt.date(b)}, senescence ${fmt.date(c)}, dormancy ${fmt.date(d)}">
       ${seg(s.t0, a, 'var(--dormant)', 'dormant')}${seg(a, b, 'var(--greenup)', 'green-up')}${seg(b, c, 'var(--peak)', 'mature')}${seg(c, d, 'var(--senescence)', 'senescence')}${seg(d, s.t1, 'var(--dormant)', 'dormant')}</div></div>`;
@@ -217,7 +220,7 @@ export default {
     ui.stage.innerHTML = `<div class="stage-pad">
       <div class="sheet"><div class="sheet-top"><h2>Season calendar</h2><div class="legend"><span><i style="background:var(--dormant)"></i>dormant</span><span><i style="background:var(--greenup)"></i>green-up</span><span><i style="background:var(--peak)"></i>mature</span><span><i style="background:var(--senescence)"></i>senescence</span></div></div>
         ${ribbon(list)}
-        <div class="stats" style="margin-top:24px">${list.map((p) => `<div class="stat"><span>${esc(p.season)}</span><b class="sm">${fmt.short(p.sos)} to ${fmt.short(p.eos)}</b><small>${p.los == null ? '' : `${Math.round(p.los)} days, peak ${fmt.short(p.peak)}`}</small></div>`).join('')}</div></div>
+        <div class="stats" style="margin-top:24px">${list.map((p) => `<div class="stat"><span>${esc(p.season)}</span><b class="sm">${p.sos == null ? (p.eos == null ? 'No dates' : `Until ${fmt.short(p.eos)}`) : p.eos == null ? `From ${fmt.short(p.sos)}` : `${fmt.short(p.sos)} to ${fmt.short(p.eos)}`}</b><small>${p.los == null ? 'the record does not cover the whole season' : `${Math.round(p.los)} days, peak ${fmt.short(p.peak)}`}</small></div>`).join('')}</div></div>
       <div class="sheet"><div class="sheet-top"><h2>${layer ? 'Compare with drivers' : 'Fitted seasons'}</h2>
         ${layers.length ? `<select class="select" id="layer" style="max-width:360px;min-height:36px" aria-label="Driver">${[...new Set(layers.map((l) => l.group))].map((g) => `<optgroup label="${esc(g)}">${layers.filter((l) => l.group === g).map((l) => `<option value="${l.id}" ${l.id === layer?.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</optgroup>`).join('')}</select>` : '<span class="caption">Add weather, POWER, MODIS or flux data in Drivers.</span>'}</div>
         <div id="ph-chart"></div>

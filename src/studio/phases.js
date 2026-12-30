@@ -27,7 +27,7 @@ export function phases(si) {
   const main = f.metrics || {};
   const heat = degreeDays(s);
   return {
-    season: s.label, model: (s.chosen || s.best), edited: !!f.edited, r2: f.r2, rmse: f.rmse,
+    index: si, season: s.label, model: (s.chosen || s.best), edited: !!f.edited, r2: f.r2, rmse: f.rmse,
     greenupOnset: shift(cur.greenup), up10: lv(10, 'up'), up25: lv(25, 'up'), up50: lv(50, 'up'), steepestRise: shift(der.sos),
     maturity: shift(cur.maturity), peak: shift(thr.pos), peakValue: thr.peak,
     senescenceOnset: shift(cur.senescence), steepestFall: shift(der.eos), down50: lv(50, 'down'), down25: lv(25, 'down'), down10: lv(10, 'down'),

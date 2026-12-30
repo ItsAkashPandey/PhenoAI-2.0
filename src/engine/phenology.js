@@ -64,7 +64,8 @@ export function phenometrics(gridX, gridY, { method = 'threshold', threshold = 0
   const hasSpring = peak - baseS >= 0.3 * amp;
   const hasAutumn = peak - baseA >= 0.3 * amp;
   const d1 = derivative(gridY);
-  const out = { pos: (gridX[pa] + gridX[pb]) / 2, peak, baseSpring: baseS, baseAutumn: baseA, amplitude: amp };
+  // still at its top where the record starts or ends: the day of the peak is not known
+  const out = { pos: pa === 0 || pb === n - 1 ? null : (gridX[pa] + gridX[pb]) / 2, peak, baseSpring: baseS, baseAutumn: baseA, amplitude: amp };
 
   const iRise = argExtreme(d1, 0, ip, 1);
   const iFall = argExtreme(d1, ip, n - 1, -1);
@@ -84,12 +85,15 @@ export function phenometrics(gridX, gridY, { method = 'threshold', threshold = 0
       const top = Math.max(0, ...inner.map((i) => sign * dK[i]));
       return inner.filter((i) => sign * dK[i] > 0.05 * top);
     };
-    const springMax = strong(localExtrema(dK, 1, ip, 1), 1);
-    const autumnMin = strong(localExtrema(dK, ip, n - 2, -1), -1);
-    out.greenup = springMax.length ? gridX[springMax[0]] : null;
-    out.maturity = springMax.length > 1 ? gridX[springMax[springMax.length - 1]] : null;
-    out.senescence = autumnMin.length ? gridX[autumnMin[0]] : null;
-    out.dormancy = autumnMin.length > 1 ? gridX[autumnMin[autumnMin.length - 1]] : null;
+    // half way up or down separates the two bends; a season cut by the record can have only one of them
+    const half = (from, to, level) => { const t = crossing(gridX, gridY, from, to, level); return t == null ? from : gridX.findIndex((x) => x >= t); };
+    const up = half(0, ip, (baseS + peak) / 2);
+    const down = half(n - 1, ip, (baseA + peak) / 2);
+    const at = (idx) => (idx == null ? null : gridX[idx]);
+    out.greenup = at(strong(localExtrema(dK, 1, up, 1), 1)[0]);
+    out.maturity = at(strong(localExtrema(dK, up, ip, 1), 1).at(-1));
+    out.senescence = at(strong(localExtrema(dK, ip, down, -1), -1)[0]);
+    out.dormancy = at(strong(localExtrema(dK, down, n - 2, -1), -1).at(-1));
     out.sos = out.greenup;
     out.eos = out.dormancy ?? out.senescence;
   } else {

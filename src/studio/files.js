@@ -476,6 +476,20 @@ async function archiveTab(host) {
 }
 
 /** Saved projects, above the choice of data. */
+/** The last three years of a series, small enough for a list. */
+function spark(points = []) {
+  const end = points.at(-1)?.t;
+  const pts = points.filter((p) => p.t > end - 1095);
+  if (pts.length < 2) return '<svg viewBox="0 0 112 72" aria-hidden="true"></svg>';
+  const t0 = pts[0].t;
+  const bins = Array.from({ length: 50 }, () => []);
+  for (const p of pts) bins[Math.min(49, Math.floor(((p.t - t0) / (end - t0 || 1)) * 50))].push(p.v);
+  const line = bins.map((b, i) => [i, b.reduce((a, v) => a + v, 0) / b.length]).filter(([, v]) => Number.isFinite(v));
+  const lo = Math.min(...line.map(([, v]) => v));
+  const span = Math.max(...line.map(([, v]) => v)) - lo || 1;
+  return `<svg viewBox="0 0 112 72" aria-hidden="true"><polyline points="${line.map(([i, v]) => `${(8 + i * 1.96).toFixed(1)},${(60 - ((v - lo) / span) * 48).toFixed(1)}`).join(' ')}"/></svg>`;
+}
+
 let showAllWork = false;
 async function recentWork(st) {
   const list = await recentProjects();
@@ -485,7 +499,7 @@ async function recentWork(st) {
   box.className = 'sheet';
   box.id = 'recent';
   box.innerHTML = `<div class="sheet-top"><h2>Recent work</h2><button class="btn sm plain" id="wipe" type="button">Clear all</button></div>
-    <div class="st-list">${list.map(({ k, at, v }, i) => `<div class="st-row recent"${i < 4 || showAllWork ? '' : ' hidden'}><img alt="" width="112" height="72" data-i="${i}"${v.cover ? '' : ` src="${asset('stations/kvk.webp')}"`}>
+    <div class="st-list">${list.map(({ k, at, v }, i) => `<div class="st-row recent"${i < 4 || showAllWork ? '' : ' hidden'}>${v.source === 'images' ? `<img alt="" width="112" height="72" data-i="${i}">` : spark(v.series?.points)}
       <span><b>${esc(v.name)}</b><span class="meta">${v.source === 'images' ? `${fmt.int(v.items.length)} images, ${v.rois.length} area${v.rois.length === 1 ? '' : 's'}` : `${fmt.int(v.series?.points.length)} values`}. Saved ${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.</span></span>
       <span class="acts"><button class="btn sm ghost" type="button" data-open="${esc(k)}">Open</button><button class="icon-btn" type="button" data-forget="${esc(k)}" aria-label="Remove ${esc(v.name)}">${I.trash}</button></span></div>`).join('')}</div>
     ${list.length > 4 && !showAllWork ? `<button class="btn sm plain" id="more-work" type="button" style="margin-top:8px">Show all ${list.length}</button>` : ''}`;

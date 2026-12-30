@@ -262,7 +262,8 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; line-height
 .st-row:hover { border-color: var(--line-3); box-shadow: var(--shadow-2); }
 .st-row:active { transform: scale(0.99); }
 .st-row[aria-pressed='true'] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
-.st-row img { width: 112px; height: 72px; object-fit: cover; border-radius: var(--r-lg); background: var(--bg-3); }
+.st-row > :is(img, svg) { width: 112px; height: 72px; object-fit: cover; border-radius: var(--r-lg); background: var(--bg-3); }
+.st-row > svg { fill: none; stroke: var(--accent); stroke-width: 1.75; stroke-linejoin: round; }
 .st-row b { display: block; font-size: 15px; line-height: 22px; font-weight: 600; }
 .st-row .meta { font-size: 13px; line-height: 18px; color: var(--ink-3); }
 .st-row .cams { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
@@ -408,7 +409,7 @@ div.st-row:active { transform: none; }
   .stepbar li + li::before { flex-basis: 4px; min-width: 4px; margin: 0 2px; }
   .stepbar button { padding: 8px 6px; min-width: 40px; gap: 8px; }
   .st-row { grid-template-columns: 72px minmax(0, 1fr); gap: 8px 12px; }
-  .st-row img { width: 72px; height: 72px; align-self: start; }
+  .st-row > :is(img, svg) { width: 72px; height: 72px; align-self: start; }
   .st-row .acts { grid-column: 2; }
   .st-row .go { grid-column: 2; }
   .ribbon-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
