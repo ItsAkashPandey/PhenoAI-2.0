@@ -25,36 +25,39 @@ from `s3api list-objects-v2`. It never downloads an image.
 
 ## Read-only access for the index job
 
-Use a dedicated IAM user (or an IAM Identity Center role) rather than the root
-account. It needs list access and nothing else:
+GitHub Actions signs in to AWS with its own short-lived token (OpenID Connect), so
+no access key is stored anywhere. The IAM role `phenoai-archive-list` can list the
+bucket and nothing else:
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ListArchive",
+      "Sid": "ListPhenocamArchive",
       "Effect": "Allow",
-      "Action": ["s3:ListBucket"],
+      "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::phenocam-web-images"
     }
   ]
 }
 ```
 
-1. IAM → Users → Create user `phenoai-archive-index`, no console access.
-2. Attach the policy above as an inline policy.
-3. Security credentials → Create access key → "Application running outside AWS".
-4. In the GitHub repository: Settings → Secrets and variables → Actions, add
-   `ARCHIVE_AWS_ACCESS_KEY_ID` and `ARCHIVE_AWS_SECRET_ACCESS_KEY`.
+Its trust policy names the provider `token.actions.githubusercontent.com`, the
+audience `sts.amazonaws.com` and the `main` branch of this repository. The
+repository was created after July 2026, so the subject carries the owner and
+repository ids: `repo:<owner>@<owner id>/<repo>@<repo id>:ref:refs/heads/main`.
 
-The `Refresh network data` workflow then rebuilds the index every morning and
-redeploys the site, so frames that arrived overnight show up in the Studio.
+The role's ARN is in the repository variable `ARCHIVE_AWS_ROLE` (Settings, Secrets
+and variables, Actions, Variables). Without it the workflow skips the index.
 
-To run it locally instead, with a profile that has the same permission:
+The `Refresh network data` workflow rebuilds the index every morning and redeploys
+the site, so frames that arrived overnight show up in the Studio.
+
+To run it locally, with any profile that may list the bucket:
 
 ```bash
-AWS_PROFILE=phenoai-archive-index python tools/build_archive_index.py
+python tools/build_archive_index.py
 ```
 
 ## Bandwidth

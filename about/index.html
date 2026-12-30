@@ -31,7 +31,7 @@
             <tbody>
               <tr><td>Colour fault</td><td>One colour channel below 45% of its usual share, or a grey night-mode frame from a colour camera. These are found first and left out of the camera medians used below.</td></tr>
               <tr><td>Dark</td><td>Mean brightness below 45 of 255 (70 with the PhenoAI paper preset)</td></tr>
-              <tr><td>Overexposed</td><td>More than 25% of pixels at 250 or above</td></tr>
+              <tr><td>Overexposed</td><td>More than 25% of pixels at 250 or above, in the lower 60% of the frame so that a bright sky does not count</td></tr>
               <tr><td>Blurred</td><td>Sharpness (variance of the Laplacian) below 35% of the camera median</td></tr>
               <tr><td>Fog or haze</td><td>Contrast below 45% of the camera median with low saturation, or colour below 65% and sharpness below 45% of the medians together</td></tr>
               <tr><td>Snow</td><td>More than 30% bright, colourless pixels (15% with the paper preset)</td></tr>

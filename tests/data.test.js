@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inflateRawSync } from 'node:zlib';
-import { qualityFlags } from '../src/engine/pixels.js';
+import { quality, qualityFlags } from '../src/engine/pixels.js';
 import { analyze } from '../src/engine/analyze.js';
 import { phenometrics } from '../src/engine/phenology.js';
 import { chooseModel } from '../src/engine/models.js';
@@ -116,4 +116,13 @@ test('curvature dates stay on their own side of the season, also when the record
   assert.ok(Math.abs(open.sos - 110) < 1);
   assert.equal(open.pos, null);
   assert.equal(open.eos, null);
+});
+
+test('a white sky over a green field is not overexposure or snow, a white field is', () => {
+  const w = 40, h = 30;
+  const frame = (white) => { const a = new Uint8Array(w * h * 3); for (let i = 0; i < w * h; i++) a.set(white(Math.floor(i / w)) ? [254, 254, 254] : [90, 130, 60], i * 3); return quality(a, w, h); };
+  const sky = frame((y) => y < 11);
+  assert.equal(sky.clipped, 0);
+  assert.equal(sky.snow, 0);
+  assert.equal(frame(() => true).snow, 1);
 });

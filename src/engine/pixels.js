@@ -26,6 +26,8 @@ export function colourIndices(rgb, mask) {
 
 export function quality(rgb, w, h) {
   const n = w * h;
+  // a bright cloudy sky is neither overexposure nor snow, so both are judged on the lower 60% of the frame
+  const ground = Math.floor(h * 0.4) * w;
   const gray = new Float32Array(n);
   let sum = 0, sum2 = 0, clip = 0, snow = 0, sat = 0, sr = 0, sg = 0, sb = 0;
   for (let i = 0, p = 0; i < n; i++, p += 3) {
@@ -36,6 +38,7 @@ export function quality(rgb, w, h) {
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
     const s = mx ? (mx - mn) / mx : 0;
     sat += s;
+    if (i < ground) continue;
     if (mx >= 250) clip++;
     if (mx > 200 && s < 0.12) snow++;
   }
@@ -54,8 +57,8 @@ export function quality(rgb, w, h) {
     contrast: Math.sqrt(Math.max(0, sum2 / n - mean * mean)),
     sharpness: m ? lap2 / m - (lap / m) ** 2 : 0,
     saturation: sat / n,
-    clipped: clip / n,
-    snow: snow / n,
+    clipped: clip / (n - ground),
+    snow: snow / (n - ground),
     red: sr / tot, green: sg / tot, blue: sb / tot,
   };
 }

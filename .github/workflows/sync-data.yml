@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write
   actions: write
+  id-token: write   # sign in to AWS as the read-only role, without a stored key
 
 concurrency:
   group: refresh
@@ -34,13 +35,16 @@ jobs:
         continue-on-error: true
         timeout-minutes: 30
         run: node tools/sync_modis.mjs
+      - name: Sign in to the station image archive
+        if: vars.ARCHIVE_AWS_ROLE != ''
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.ARCHIVE_AWS_ROLE }}
+          aws-region: eu-north-1
+          mask-aws-account-id: true
       - name: Index the station image archive
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.ARCHIVE_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.ARCHIVE_AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: eu-north-1
-        run: |
-          if [ -n "$AWS_ACCESS_KEY_ID" ]; then python tools/build_archive_index.py; else echo "No archive credentials set; skipping."; fi
+        if: vars.ARCHIVE_AWS_ROLE != ''
+        run: python tools/build_archive_index.py
       - name: Commit changes
         id: commit
         run: |

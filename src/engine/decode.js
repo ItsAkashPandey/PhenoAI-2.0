@@ -6,7 +6,7 @@ import { quality } from './pixels.js';
 import { decodeNdviImage } from './vision.js';
 import { load, save } from '../lib/store.js';
 
-const VERSION = 2; // raise when the numbers below change, so saved frames are read afresh
+const VERSION = 3; // raise when the numbers below change, so saved frames are read afresh
 
 // `thumb` (a width in pixels) also returns a small WebP of the frame, made from the same
 // decode, so previews never have to fetch or decode the full-size image again.

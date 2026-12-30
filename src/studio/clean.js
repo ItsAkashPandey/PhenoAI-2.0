@@ -12,7 +12,7 @@ import { esc, I } from '../shell.js';
 const FLAGS = [
   ['cast', 'Colour fault', 'A colour channel is missing, or the camera was in night mode.'],
   ['dark', 'Dark', 'Too little light: dawn, dusk, heavy cloud.'],
-  ['overexposed', 'Overexposed', 'A large share of saturated pixels.'],
+  ['overexposed', 'Overexposed', 'A large share of saturated pixels below the sky.'],
   ['blurred', 'Blurred', 'Low Laplacian variance: water on the lens or lost focus.'],
   ['fog', 'Fog or haze', 'Washed-out colour together with little contrast or detail.'],
   ['snow', 'Snow', 'Bright, low-saturation pixels over the ground.'],
