@@ -2,7 +2,7 @@
 .home .wrap { width: var(--wrap); }
 
 /* ---- hero ------------------------------------------------------------------------- */
-.hero { padding: 144px 0 96px; }
+.hero { padding: 144px 0 96px; overflow-x: clip; }
 .hero-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 72px; align-items: center; }
 .hero-title {
   max-width: 680px;
