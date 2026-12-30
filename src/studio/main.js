@@ -82,7 +82,7 @@ addEventListener('keydown', (e) => {
 });
 syncHistory();
 
-$('#proj-name').addEventListener('input', (e) => { S.name = e.target.value.trim() || 'Untitled season'; });
+$('#proj-name').addEventListener('input', (e) => { S.name = e.target.value.trim() || 'Untitled season'; emit('edited'); });
 
 // ---- feedback --------------------------------------------------------------------
 const dlg = document.createElement('dialog');

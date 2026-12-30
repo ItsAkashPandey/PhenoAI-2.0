@@ -282,9 +282,17 @@ export async function loadArchive({ camera, from, to, perDay, types }) {
     const swapped = await replaceFaulty(spare);
     pickReference();
     S.key = key;
-    if (saved) { sayResumed(key, () => handle(() => loadArchive({ camera, from, to, perDay, types }), { then: 1 })); return resume(saved); }
     const cams = idx.cameras.filter((c) => c.station === meta.station).length;
-    setName(`${st?.name || camera}${cams > 1 ? `, ${meta.label}` : ''}, ${monthSpan(S.items[0].time, S.items.at(-1).time)}`);
+    const place = `${st?.name || camera}${cams > 1 ? `, ${meta.label}` : ''}, `;
+    const name = place + monthSpan(S.items[0].time, S.items.at(-1).time);
+    if (saved) {
+      sayResumed(key, () => handle(() => loadArchive({ camera, from, to, perDay, types }), { then: 1 }));
+      const step = await resume(saved);
+      // our own name carries the months, and the archive may have grown since
+      if (S.name.startsWith(place) && / \d{4}$/.test(S.name)) setName(name);
+      return step;
+    }
+    setName(name);
     S.site = { name: st?.name || camera, lat: st?.lat ?? null, lon: st?.lon ?? null };
     // a forest has one season a year; its small changes must not be cut into several
     S.options.seasonMode = st?.kind === 'cropland' ? 'auto' : 'calendar';
