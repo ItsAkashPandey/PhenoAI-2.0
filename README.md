@@ -40,6 +40,11 @@ data are kept in the browser, so opening the same season again does not process 
 - `public/demo/`: one year of midday frames from one camera, used by the sample
   season.
 
+Map files: `public/data/map/india.json` is India's land boundary as published by the
+Survey of India (DataMeet, CC0), `borders.json` holds the other borders and country names
+for the far view, and `public/tiles/s2` the first zoom levels of Sentinel-2 cloudless 2020
+by EOX (CC BY-NC-SA 4.0).
+
 ## Develop
 
 ```bash

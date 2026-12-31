@@ -7,6 +7,7 @@ import '../styles/explore.css';
 import { phenocamCameras, phenocamRois, phenocamReady, amerifluxSites, stations, phenocamLinks } from '../connectors/sources.js';
 import { COVER, indexSite, matches, parseQuery, tally } from '../connectors/sitesearch.js';
 import { archiveWindows } from '../connectors/seasons.js';
+import { satellite, plain, indiaInDetail } from './basemap.js';
 
 mountShell({ page: 'explore/' });
 maplibregl.setWorkerUrl(workerUrl);
@@ -22,19 +23,12 @@ const filtering = () => !!(state.q || state.cover || state.country);
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const body = document.querySelector('#body');
 
-const BASE = {
-  map: 'https://tiles.openfreemap.org/styles/positron',
-  sat: {
-    version: 8,
-    sources: { s2: { type: 'raster', tiles: ['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'], tileSize: 256, maxzoom: 14, attribution: 'Sentinel-2 cloudless 2020 by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020)' } },
-    layers: [{ id: 's2', type: 'raster', source: 's2' }],
-  },
-};
-
+maplibregl.setMaxParallelImageRequests(32);
 const map = new maplibregl.Map({
-  container: 'map', style: BASE.map, center: [20, 28], zoom: 1.9, attributionControl: { compact: true }, maxPitch: 70,
+  container: 'map', center: [20, 28], zoom: 1.9, attributionControl: { compact: true }, maxPitch: 70,
   pixelRatio: Math.min(2, devicePixelRatio || 1), fadeDuration: 180, maxTileCacheSize: 400, refreshExpiredTiles: false,
 });
+plain(map);
 // longer, softer glide after a drag and finer wheel steps, so panning and zooming coast instead of stopping dead
 map.dragPan.enable({ linearity: 0.22, easing: (t) => 1 - (1 - t) ** 3, maxSpeed: 1600, deceleration: 1800 });
 map.scrollZoom.setWheelZoomRate(1 / 320);
@@ -48,8 +42,10 @@ let styleReady = false;
 map.on('style.load', () => {
   styleReady = true;
   try { map.setProjection({ type: projection }); } catch { /* older engines stay flat */ }
+  indiaInDetail(map);
   addLayers();
 });
+map.on('zoom', () => { if (styleReady) indiaInDetail(map); });
 
 const km = (a, b) => {
   const r = Math.PI / 180;
@@ -131,9 +127,14 @@ function declutter() {
     const m = markers.get(s.id);
     if (!m?._map) continue;
     const p = map.project([s.lon, s.lat]);
-    const crowded = placed.some((q) => Math.abs(q.x - p.x) < 150 && Math.abs(q.y - p.y) < 40);
-    m.getElement().firstElementChild.classList.toggle('compact', crowded);
-    if (!crowded) placed.push(p);
+    const near = placed.filter((q) => Math.abs(q.x - p.x) < 150 && Math.abs(q.y - p.y) < 40);
+    // one that would sit on another's label is counted there until the map is closer
+    const under = near.find((q) => Math.abs(q.x - p.x) < 100);
+    m.getElement().classList.toggle('under', !!under);
+    m.getElement().firstElementChild.classList.toggle('compact', near.length > 0);
+    m.getElement().querySelector('span').textContent = s.name;
+    if (under) under.m.getElement().querySelector('span').textContent = `${under.name} +${++under.more}`;
+    if (!near.length) placed.push({ ...p, x: p.x, y: p.y, m, name: s.name, more: 0 });
   }
 }
 map.on('zoomend', declutter);
@@ -348,7 +349,7 @@ document.querySelectorAll('[data-layer]').forEach((b) => b.addEventListener('cli
 document.querySelectorAll('[data-base]').forEach((b) => b.addEventListener('click', () => {
   if (b.getAttribute('aria-pressed') === 'true' && styleReady) return;
   styleReady = false;
-  map.setStyle(BASE[b.dataset.base]);
+  if (b.dataset.base === 'sat') map.setStyle(satellite(), { diff: false }); else plain(map);
 }));
 document.querySelectorAll('[data-proj]').forEach((b) => b.addEventListener('click', () => {
   projection = b.dataset.proj;

@@ -5,7 +5,7 @@ import { S, emit, on, fmt, setStep, chartHeight } from './state.js';
 import { MODELS } from '../engine/models.js';
 import { parseTable } from '../engine/parsers.js';
 import { MODIS, nearby } from '../connectors/sources.js';
-import { TimeChart } from '../charts/timechart.js';
+import { TimeChart, readOut } from '../charts/timechart.js';
 import fit, { ensureAnalysis, analysisCurrent, activeFit, shownSeason, seasonView, seasonSwitch, bindSeasonSwitch } from './fit.js';
 import { allPhases, PHASES, methodText } from './phases.js';
 import { SERVICES, addService, contextLayers, layerPoints, shownLayers, showLayer, hideLayer, roomForLayer, fetching } from './drivers.js';
@@ -83,6 +83,31 @@ function driverPanel(layer) {
       { id: layer.id, label: layer.name, kind: 'line', width: seen ? 3 : 2.2, color, points, maxGap: 48, snap: seen ? 5 : 2 },
       ...(clear ? [{ id: `${layer.id}-seen`, kind: 'dots', r: 4, ring: true, color, points: clear, tooltip: false }] : []),
     ],
+  };
+}
+
+/** Season and drivers in one plot. Their units differ, so each is drawn between its own lowest and highest value. */
+function oneGraph(view, shown) {
+  const [t0, t1] = view.xDomain;
+  const range = (points) => {
+    const v = points.filter((p) => p.t >= t0 && p.t <= t1 && Number.isFinite(p.v)).map((p) => p.v);
+    return v.length ? [Math.min(...v), Math.max(...v)] : [0, 1];
+  };
+  const scaled = (points, [lo, hi], read) => points.map((p) => ({ ...p, v: ((p.v - lo) / (hi - lo || 1)) * 100, own: read(p.v) }));
+  const read = (p) => p.own;
+  const three = (v) => v.toFixed(3);
+  const season = range(view.series.filter((s) => s.id !== 'drop').flatMap((s) => s.points));
+  const drivers = shown.map((l) => {
+    const own = range(l.points);
+    if (l.bars) own[0] = Math.min(0, own[0]);
+    return { id: l.id, name: l.name, label: `${l.name}, ${readOut(own[0])} to ${readOut(own[1])}`, color: l.color, points: scaled(l.points, own, readOut), read, snap: l.seen ? 5 : 2,
+      ...(l.bars ? { kind: 'bars', opacity: 0.35 } : { kind: 'line', width: l.seen ? 2.8 : 1.5, maxGap: 48 }) };
+  });
+  const own = view.series.filter((s) => s.id !== 'drop').map((s) => ({ ...s, points: scaled(s.points, season, three), read, name: s.label, ...(s.id === 'obs' ? { label: `${s.label}, ${three(season[0])} to ${three(season[1])}`, opacity: 0.45 } : {}) }));
+  return {
+    ...view, yDomain: [-4, 104],
+    series: [...drivers.filter((s) => s.kind === 'bars'), ...own.slice(0, -1), ...drivers.filter((s) => s.kind === 'line'), own.at(-1)],
+    markers: view.markers.map((m) => ({ ...m, v: ((m.v - season[0]) / (season[1] - season[0] || 1)) * 100 })),
   };
 }
 
@@ -228,10 +253,12 @@ export default {
     const shown = shownLayers().map((l) => { const points = layerPoints(l) || []; return { ...l, points, corr: correlate(curve, points) }; });
     const on = new Set(shown.map((l) => l.id));
     const spare = layers.filter((l) => !on.has(l.id));
+    const one = shown.length > 0 && !!S.context.one;
     ui.stage.innerHTML = `<div class="stage-pad">
       <div class="sheet"><div class="sheet-top"><h2>${shown.length ? 'Greenness and its drivers' : 'Fitted season'}</h2>${seasonSwitch()}</div>
         ${layers.length ? `<div class="driver-bar">${shown.map((l) => `<span class="driver"><i style="background:${l.color}"></i>${esc(l.name)}<button type="button" data-hide="${esc(l.id)}" aria-label="Remove ${esc(l.name)}">${I.x}</button></span>`).join('')}
           ${spare.length && roomForLayer() ? `<select class="select" id="add-layer" aria-label="Add a driver to the chart"><option value="">${shown.length ? 'Add another driver' : 'Choose a driver'}</option>${[...new Set(spare.map((l) => l.group))].map((g) => `<optgroup label="${esc(g)}">${spare.filter((l) => l.group === g).map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</optgroup>`).join('')}</select>` : ''}</div>` : '<p class="hint" style="margin-bottom:12px">Add weather or satellite data on the left to compare up to three drivers with the season.</p>'}
+        ${shown.length ? `<div class="chart-mode"><div class="seg" id="one" role="group" aria-label="Layout of the graphs"><button type="button" aria-pressed="${!one}" data-v="">Separate graphs</button><button type="button" aria-pressed="${one}" data-v="1">One graph</button></div>${one ? '<p class="hint">Each line runs from its own lowest to its highest value. Point at the graph for the real values.</p>' : ''}</div>` : ''}
         <div id="ph-chart"></div>
         ${shown.length ? correlationTable(shown) : ''}</div>
       <div class="sheet"><div class="sheet-top"><h2>Season calendar</h2><div class="legend"><span><i style="background:var(--dormant)"></i>dormant</span><span><i style="background:var(--greenup)"></i>green-up</span><span><i style="background:var(--peak)"></i>mature</span><span><i style="background:var(--senescence)"></i>senescence</span></div></div>
@@ -240,8 +267,15 @@ export default {
     bindSeasonSwitch(ui.stage);
     ui.stage.querySelectorAll('[data-hide]').forEach((b) => { b.onclick = () => { hideLayer(b.dataset.hide); emit('rerender'); }; });
     ui.stage.querySelector('#add-layer')?.addEventListener('change', (e) => { showLayer(e.target.value); emit('rerender'); });
-    ch = new TimeChart(ui.stage.querySelector('#ph-chart'), { height: shown.length ? 340 : chartHeight(), yLabel: S.series.short || S.series.column || 'Value', yFormat: (v) => v.toFixed(3) });
-    ch.update({ ...view, panels: shown.map(driverPanel) });
+    ch = new TimeChart(ui.stage.querySelector('#ph-chart'), { height: shown.length && !one ? 340 : chartHeight(), ...(one ? { yLabel: 'Share of own range, %', yFormat: (v) => v.toFixed(0) } : { yLabel: S.series.short || S.series.column || 'Value', yFormat: (v) => v.toFixed(3) }) });
+    ch.update(one ? oneGraph(view, shown) : { ...view, panels: shown.map(driverPanel) });
+    ui.stage.querySelector('#one')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || !!b.dataset.v === one) return;
+      S.context.one = !!b.dataset.v;
+      emit('edited');
+      emit('rerender');
+    });
 
     const lagged = shown.filter((l) => l.corr);
     ui.dock({

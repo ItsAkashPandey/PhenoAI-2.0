@@ -347,6 +347,8 @@ div.st-row:active { transform: none; }
 .svc-bar.waiting i { width: 30%; transform: none; animation: svc-wait 1.6s ease-in-out infinite alternate; }
 @keyframes svc-wait { to { transform: translateX(233%); } }
 @media (prefers-reduced-motion: reduce) { .svc-bar.waiting i { width: 100%; animation: none; opacity: 0.4; } }
+.chart-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
+.chart-mode .hint { margin: 0; }
 .driver-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .driver { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding-left: 12px; border: 1px solid var(--line-2); border-radius: var(--r-md); font-size: 14px; font-weight: 500; }
 .driver i { width: 10px; height: 10px; border-radius: 50%; }

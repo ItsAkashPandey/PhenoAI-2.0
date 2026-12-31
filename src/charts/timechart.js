@@ -60,7 +60,7 @@ function tickFormat(step) {
   const places = Math.max(0, Math.min(4, -Math.floor(Math.log10(step) + 1e-9) + (/^2\.?5/.test(step.toExponential()) ? 1 : 0)));
   return (v) => v.toFixed(places);
 }
-const readOut = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
+export const readOut = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
 
 const fmtDate = (t) => new Date(t * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
@@ -367,7 +367,7 @@ export class TimeChart {
       if (s.tooltip === false || s.kind === 'band') continue;
       const [best, off] = nearest(s.points, snapT);
       if (!best || off > (s.snap ?? 6)) continue;
-      rows.push([s.label || f.panel?.label || s.id, f.panel ? readOut(best.v) : this.o.yFormat(best.v), s.color]);
+      rows.push([s.name || s.label || f.panel?.label || s.id, s.read ? s.read(best) : f.panel ? readOut(best.v) : this.o.yFormat(best.v), s.color]);
       hits.push({ cx: x(best.t), cy: Math.max(f.top, Math.min(f.bottom, f.y(best.v))), color: s.color });
     }
     const cx = x(snapT);
